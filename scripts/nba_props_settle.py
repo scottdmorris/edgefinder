@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from edgefinder.data import (  # noqa: E402
     job_health, nba_props, nba_snapshot_plan, nba_stats, propline, safe_write)
 from edgefinder.tracking import (  # noqa: E402
-    book_gaps, gap_log, miss_report, nba_alt, nba_alt_stats, nba_kalshi_ledger, nba_paper)
+    book_gaps, gap_log, miss_report, nba_alt, nba_alt_stats, nba_kalshi_ledger, nba_paper, spread_trial)
 
 
 def build_report(today: dt.date) -> str:
@@ -70,6 +70,13 @@ def build_report(today: dt.date) -> str:
         lines.append(f"Suggested slips: {graded_slips} newly graded; {suggested_record.summary()}")
     except (OSError, sqlite3.Error, ValueError) as error:
         lines.append(f"Suggested slips waiting: {type(error).__name__}; other ledgers continue.")
+    try:
+        graded_spreads = spread_trial.grade(games)
+        trial = spread_trial.summary()
+        lines.append(f"Spread gap trial: {graded_spreads} newly graded, "
+                     f"{trial['wins']}-{trial['losses']}-{trial['pushes']}, {trial['pending']} pending.")
+    except (OSError, ValueError) as error:
+        lines.append(f"Spread gap trial waiting: {type(error).__name__}; prop tracking continues.")
     lines += alt_block(games, today)
     lines += alt_stats_block(games, today)
     lines += gap_block(games, today, (fanduel_close, other_close))

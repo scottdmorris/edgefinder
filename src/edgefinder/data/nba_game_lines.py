@@ -18,24 +18,25 @@ def parse(game: dict) -> list[dict]:
         book = listing.get("key")
         if book not in propline.BOOKS:
             continue
-        spread, total = None, None
+        spread, total = {}, None
         for market in listing.get("markets") or []:
             if (market.get("line_type") != "main" or market.get("period")
                     or market.get("team") or market.get("suspended_at")):
                 continue
             outcomes = market.get("outcomes") or []
             if market.get("key") == "spreads":
-                points = {o.get("side"): o.get("point") for o in outcomes}
-                home, away = points.get("home"), points.get("away")
+                sides = {o.get("side"): o for o in outcomes}
+                home, away = (sides.get(side, {}).get("point") for side in ("home", "away"))
                 if isinstance(home, (int, float)) and math.isfinite(home) and away == -home:
-                    spread = home
+                    spread = {"home_spread": home, "home_odds": sides["home"].get("price"),
+                              "away_odds": sides["away"].get("price")}
             elif market.get("key") == "totals":
                 points = {o.get("name"): o.get("point") for o in outcomes}
                 over = points.get("Over")
                 if isinstance(over, (int, float)) and math.isfinite(over) and over > 0 and points.get("Under") == over:
                     total = over
-        if spread is not None:
-            rows.append({"book": book, "home_spread": spread, "total": total})
+        if spread:
+            rows.append({"book": book, "total": total} | spread)
     return rows
 
 
@@ -44,19 +45,26 @@ def load(path: Path | None = None) -> pd.DataFrame:
     return pd.read_csv(path, dtype={"event_id": str}) if path.exists() else pd.DataFrame(columns=COLUMNS)
 
 
+def pregame(games: list[dict], event: dict, captured: dt.datetime) -> tuple[dt.datetime, list[dict]] | None:
+    game = propline.match_game(event, games)
+    if game is None or game.get("live"):
+        return None
+    tip = min(dt.datetime.fromisoformat(event["commence_time"]),
+              dt.datetime.fromisoformat(game["commence_time"]))
+    return (tip, parse(game)) if captured < tip else None
+
+
 def archive(games: list[dict], due: list[tuple[dict, str]], fetched_at: str,
             path: Path | None = None) -> int:
     captured = dt.datetime.fromisoformat(fetched_at)
     rows = []
     for event, phase in due:
-        game = propline.match_game(event, games)
-        if game is None or game.get("live"):
+        offered = pregame(games, event, captured)
+        if offered is None:
             continue
-        tip = min(event["commence_time"], game["commence_time"], key=dt.datetime.fromisoformat)
-        if captured >= dt.datetime.fromisoformat(tip):
-            continue
+        tip, quotes = offered
         rows.extend({"event_id": event["event_id"], "fetched_at": fetched_at,
-                     "commence_time": tip, "phase": phase} | line for line in parse(game))
+                     "commence_time": tip.isoformat(), "phase": phase} | line for line in quotes)
     if rows:
         path = path or LINES_PATH
         with safe_write.locked(path):

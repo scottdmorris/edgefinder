@@ -56,17 +56,21 @@ it("opens on the game's first stat with both teams in one list, biggest averages
   expect(back).toHaveBeenCalled()
 })
 
-it('switches a stat between its Over / Under lines and its X+ ladder, lowest rung first', () => {
+it('opens on the X+ ladder, lowest rung first with the model’s chance on each, and switches to Over / Under', () => {
   const toggle = vi.fn()
-  render(<GameProps game={game} legs={[...legs, ...rungs]} selected={[9]} toggle={toggle} kalshi={false} />)
-  expect(screen.queryByRole('button', { name: /^At least/ })).toBeNull()
-  fireEvent.click(screen.getByRole('radio', { name: 'Points X+' }))
+  const record = { points: { model: 'Shot profile', wins: 47, losses: 68, units: -15.6, roi_pct: -13.6 } }
+  render(<GameProps game={game} legs={[...legs, ...rungs]} selected={[9]} toggle={toggle} kalshi={false} xPlusRecord={record} />)
+  expect(screen.getAllByRole('radio').map((r) => r.textContent).slice(-2)).toEqual(['Points X+', 'Over / Under'])
   const ladder = screen.getAllByRole('button', { name: /^At least Ja Morant/ })
-  expect(ladder.map((b) => b.textContent)).toEqual(['20+-250', '25++110', '30++260'])
+  expect(ladder.map((b) => b.textContent)).toEqual(['20+-25055%', '25++11055%', '30++26055%'])
   expect(ladder[1].getAttribute('aria-pressed')).toBe('true')
   fireEvent.click(ladder[2])
   expect(toggle).toHaveBeenCalledWith(8)
   expect(screen.queryByText('Coby White')).toBeNull()                 // he has no ladder
+  expect(screen.getByText(/47-68/).textContent).toMatch(/47-68,\s+-15.6 units \(-13.6%\)/)
+  fireEvent.click(screen.getByRole('radio', { name: 'Over / Under' }))
+  expect(screen.queryByRole('button', { name: /^At least/ })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Over Coby White 17.5 Points' })).toBeTruthy()
 })
 
 it('falls back to the first stat when the chosen one is gone after a switch of book or day', () => {
@@ -74,10 +78,10 @@ it('falls back to the first stat when the chosen one is gone after a switch of b
   const threesRung = leg(10, 'Coby White', 1, 'CHA', 'threes', '2+', 1.5, 120)
   const { rerender } = render(<GameProps {...props} legs={[...legs, ...rungs, threesRung]} />)
   fireEvent.click(screen.getByRole('radio', { name: '3PM' }))
-  fireEvent.click(screen.getByRole('radio', { name: '3PM X+' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Over / Under' }))
   rerender(<GameProps {...props} legs={[...legs, ...rungs].filter((l) => l.stat === 'points')} />)
   expect(screen.getByRole('radio', { name: 'Points' }).getAttribute('aria-checked')).toBe('true')
-  expect(screen.getByRole('button', { name: 'Over Ja Morant 24.5 Points' })).toBeTruthy()   // its lines, not its ladder
+  expect(screen.getByRole('button', { name: 'At least Ja Morant 20+ Points' })).toBeTruthy()   // its X+, like a tap
 })
 
 it('offers no market switch when a stat has only one kind of line', () => {
@@ -116,14 +120,14 @@ it("marks the model's tracked picks on their prices, counts them, and can show t
     selected={[]} toggle={vi.fn()} kalshi={false} />)
   expect(screen.getByText(/2 model picks/)).toBeTruthy()
   expect(screen.getByRole('radio', { name: 'Points · ★2' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'At least Ja Morant 25+ Points, model pick' })).toBeTruthy()
+  expect(screen.getByText('★ Model pick: 25+')).toBeTruthy()
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Model picks only' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Over / Under · ★1' }))
   expect(screen.getByRole('button', { name: 'Under Ja Morant 24.5 Points, model pick' })).toBeTruthy()
   expect(screen.getByText('★ Model pick: Under 24.5')).toBeTruthy()
   expect(screen.getByText('21.3')).toBeTruthy()                         // the model's number on the row
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Model picks only' }))
   expect(screen.queryByText('Coby White')).toBeNull()
-  fireEvent.click(screen.getByRole('radio', { name: 'Points X+ · ★1' }))
-  expect(screen.getByRole('button', { name: 'At least Ja Morant 25+ Points, model pick' })).toBeTruthy()
-  expect(screen.getByText('★ Model pick: 25+')).toBeTruthy()
 })
 
 it('says so when the model made no picks in a game', () => {

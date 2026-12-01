@@ -156,8 +156,9 @@ def _game_rows(table: pd.DataFrame, game: str) -> pd.DataFrame:
     return rows
 
 
-def _game_inputs(rows: pd.DataFrame, date: str, sides: tuple[str, str]) -> GameInputs:
-    games = service.load_games()
+def _game_inputs(rows: pd.DataFrame, date: str, sides: tuple[str, str],
+                 history: pd.DataFrame | None = None) -> GameInputs:
+    games = service.load_games() if history is None else history
     if not games.empty:
         games = games[games["game_date"] < pd.Timestamp(date)]
     averages = nba_parlay.player_averages(games) if not games.empty else {}
@@ -189,20 +190,26 @@ def _scoring_details(inputs: GameInputs, team: str) -> dict:
             "players": shifts[:3]}
 
 
+def game_scores(rows: pd.DataFrame, date: str, away: str, home: str,
+                history: pd.DataFrame | None = None) -> dict | None:
+    inputs = _game_inputs(rows, date, (away, home), history)
+    if not all(team in inputs.usual for team in (away, home)):
+        return None
+    return {team: _scoring_details(inputs, team) for team in (away, home)}
+
+
 def breakdown(date: str | None, book: str | None, model: str | None, game: str) -> dict:
     table, chosen = service.candidate_rows(date, book, model)
     rows = _game_rows(table, game)
     away, home = rows["away_abbr"].iloc[0], rows["home_abbr"].iloc[0]
 
     def build() -> dict:
-        inputs = _game_inputs(rows, chosen["date"], (away, home))
         market = nba_game_lines.latest(nba_game_lines.load(), chosen["book"],
                                        rows["event_id"].astype(str).unique().tolist())
         if market and market["total"] is not None:
             market["away_score"] = (market["total"] + market["home_spread"]) / 2
             market["home_score"] = (market["total"] - market["home_spread"]) / 2
-        teams = {team: _scoring_details(inputs, team) for team in (away, home)} if all(
-            team in inputs.usual for team in (away, home)) else None
+        teams = game_scores(rows, chosen["date"], away, home)
         margin = round(teams[home]["projected"] - teams[away]["projected"], 2) if teams else None
         gap = round(margin + market["home_spread"], 2) if margin is not None and market else None
         return {"away": away, "home": home, "model": service.model_short(chosen["model"]),

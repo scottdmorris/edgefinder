@@ -1,7 +1,7 @@
 """Never let tests write to the live offered-slip database."""
 import pytest
 
-from edgefinder.tracking import suggested_record
+from edgefinder.tracking import spread_trial, suggested_record
 
 
 @pytest.fixture(autouse=True)
@@ -21,3 +21,4 @@ def no_real_propline(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def isolated_suggestion_archive(tmp_path, monkeypatch):
     monkeypatch.setattr(suggested_record, "DB_PATH", tmp_path / "suggestions.sqlite3")
+    monkeypatch.setattr(spread_trial, "LOG_PATH", tmp_path / "spread_trial.csv")

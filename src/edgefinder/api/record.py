@@ -10,7 +10,7 @@ import pandas as pd
 from ..data import safe_write
 from ..tracking import gap_log, ledger_commit, miss_report, nba_alt, nba_paper, nba_record, pick_chain
 from . import service
-from ..tracking import suggested_record
+from ..tracking import spread_trial, suggested_record
 
 DIGESTS = Path(__file__).resolve().parents[3] / "record" / "DIGESTS.md"
 LOG_ROWS = 400                # most recent picks sent to the page; the full ledger is in the repo
@@ -146,6 +146,7 @@ def record() -> dict:
                           "first_lock": _time(report["first_lock"]),
                           "last_lock": _time(report["last_lock"])},
             "suggestions": suggested_record.summary(),
+            "spread_trial": spread_trial.summary(),
             "chain": chain(), "clv": _clv(everything), "gaps": _gaps(),
             "by_book": by_book(everything),
             "miss_report": [{**row, "model_name": service.model_short(row["model"])}

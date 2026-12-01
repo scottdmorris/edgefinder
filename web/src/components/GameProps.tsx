@@ -2,7 +2,7 @@
 // per stat, then each team's players. Where a stat has both, "Over / Under" lines and "X+"
 // ladders (10+, 15+, 20+) are two markets to switch between.
 import { useState, type ReactNode } from 'react'
-import type { BoardGame, Leg } from '../lib/api'
+import type { BoardGame, Leg, XPlusRecord } from '../lib/api'
 import { american, ladderRows, type Row } from '../lib/ladder'
 import { sidePrice, tipTime } from './GameCards'
 import { PickStar, PropRow, STATS } from './PropsBrowser'
@@ -75,19 +75,22 @@ function LadderRow({ player, label, selected, toggle, team, locked = false }: {
         const on = selected.includes(leg.id)
         return <button key={leg.id} type="button" aria-pressed={on} onClick={() => toggle(leg.id)} disabled={locked && !on}
           aria-label={`At least ${player.name} ${rung(leg)}+ ${label}${leg.pick ? ', model pick' : ''}`}
-          className={`relative flex h-12 w-[4.25rem] shrink-0 disabled:cursor-not-allowed disabled:opacity-40 flex-col items-center justify-center rounded-lg border leading-tight ${on ? 'border-button bg-button text-button-text' : leg.pick ? 'border-good bg-raised-2' : 'border-line bg-raised-2 hover:border-line-strong'}`}>
+          className={`relative flex h-[3.75rem] w-[4.25rem] shrink-0 disabled:cursor-not-allowed disabled:opacity-40 flex-col items-center justify-center rounded-lg border leading-tight ${on ? 'border-button bg-button text-button-text' : leg.pick ? 'border-good bg-raised-2' : 'border-line bg-raised-2 hover:border-line-strong'}`}>
           {leg.pick && <PickStar on={on} />}
           <span className={`text-[11px] font-semibold ${on ? '' : 'text-muted'}`}>{rung(leg)}+</span>
           <span className={`text-sm font-black tabular-nums ${on ? '' : 'text-accent'}`}>{american(leg.odds)}</span>
+          {leg.model_pct != null && <span className={`text-[10px] tabular-nums ${on ? '' : leg.pick ? 'font-bold text-good' : 'text-muted'}`}>{Math.round(leg.model_pct)}%</span>}
         </button>
       })}
     </div>
   </div>
 }
 
-export function GameProps({ game, legs, selected, toggle, kalshi, onBack, children }: {
+export function GameProps({ game, legs, selected, toggle, kalshi, onBack, xPlusRecord = {}, children }: {
   game: BoardGame; legs: Leg[]; selected: number[]; toggle: (id: number) => void; kalshi: boolean
   onBack?: () => void
+  /** each stat's X+ pick record, shown beside the X+ stars */
+  xPlusRecord?: Record<string, XPlusRecord>
   /** shown under the matchup, before the props: the game simulation */
   children?: ReactNode
 }) {
@@ -96,9 +99,9 @@ export function GameProps({ game, legs, selected, toggle, kalshi, onBack, childr
   // after a switch of book or day the picked stat may be gone from this game: fall back to its first
   const fellBack = !stats.includes(picked)
   const stat = fellBack ? stats[0] ?? picked : picked
-  const [chosenMarket, setMarket] = useState<Market>('lines')
+  const [chosenMarket, setMarket] = useState<Market>('ladder')
   const [picksOnly, setPicksOnly] = useState(false)
-  const market: Market = fellBack ? 'lines' : chosenMarket   // a stat not chosen opens on its lines, like a tap
+  const market: Market = fellBack ? 'ladder' : chosenMarket   // a stat not chosen opens on its X+ lines, like a tap
   const label = STATS[stat] ?? stat
   const statLegs = legs.filter((l) => l.stat === stat)
   // Kalshi lists only ladders, shown as Yes/No rows; a sportsbook can list both markets
@@ -106,6 +109,7 @@ export function GameProps({ game, legs, selected, toggle, kalshi, onBack, childr
   const rungLegs = kalshi ? [] : statLegs.filter(isRung)
   const both = lineLegs.length > 0 && rungLegs.length > 0
   const shown: Market = rungLegs.length && (market === 'ladder' || !lineLegs.length) ? 'ladder' : 'lines'
+  const record = xPlusRecord[stat]
 
   const teamOf = new Map(legs.map((l) => [l.player_id, l.team ?? null]))
   const prices = [game.away, game.home].map((code, i) => ({ code, logo: i ? game.home_logo : game.away_logo,
@@ -156,12 +160,12 @@ export function GameProps({ game, legs, selected, toggle, kalshi, onBack, childr
     </p>
 
     <div className="mt-3 space-y-2">
-      <Pills value={stat} onChange={(s) => { setStat(s); setMarket('lines') }}
+      <Pills value={stat} onChange={(s) => { setStat(s); setMarket('ladder') }}
         options={stats.map((s) => ({ id: s, label: STATS[s] + picksText(pickCount(legs.filter((l) => l.stat === s))) }))} />
       <div className="flex flex-wrap items-center gap-2">
         {both && <Pills value={shown} onChange={setMarket}
-          options={[{ id: 'lines', label: 'Over / Under' + picksText(pickCount(lineLegs)) },
-            { id: 'ladder', label: `${label} X+` + picksText(pickCount(rungLegs)) }]} />}
+          options={[{ id: 'ladder', label: `${label} X+` + picksText(pickCount(rungLegs)) },
+            { id: 'lines', label: 'Over / Under' + picksText(pickCount(lineLegs)) }]} />}
         {gamePicks > 0 && <label className="flex min-h-10 cursor-pointer items-center gap-2 text-xs text-muted">
           <input type="checkbox" checked={picksOnly} onChange={(e) => setPicksOnly(e.target.checked)} className="size-4 accent-accent" />Model picks only
         </label>}
@@ -171,8 +175,12 @@ export function GameProps({ game, legs, selected, toggle, kalshi, onBack, childr
     {empty ? <div className="mt-3">{picksOnly
       ? <Empty title={`No model picks in ${shown === 'lines' ? label : `${label} X+`}`} hint="Untick “Model picks only” or try another tab." />
       : <Empty title="No props for this game yet" hint="Lines appear after the next snapshot." />}</div>
-      : <>{shown === 'ladder' && !countPicks(rungLegs) && <p className="mt-3 text-xs text-muted">
-        X+ picks aren't starred: on the rungs FanDuel offers, every model's X+ picks have lost money so far.</p>}
+      : <>{shown === 'ladder' && <p className="mt-3 text-xs text-muted">
+        The % under each price is the model’s chance of reaching it; ★ marks its picks.
+        {record && <> {record.model}’s {label.toLowerCase()} X+ picks so far:{' '}
+          <b className={record.units >= 0 ? 'text-good' : 'text-bad'}>{record.wins}-{record.losses},
+            {' '}{record.units >= 0 ? '+' : ''}{record.units.toFixed(1)} units ({record.roi_pct >= 0 ? '+' : ''}{record.roi_pct}%)</b>.</>}
+      </p>}
       <div className="mt-4 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-raised">
         {shown === 'lines'
           ? lineRows.map((row) => <PropRow key={row.key} row={row} slip={selected} toggle={toggle} kalshi={kalshi}
