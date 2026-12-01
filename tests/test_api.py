@@ -608,3 +608,16 @@ def test_the_simulation_and_perfect_props_routes_answer_for_a_game_on_the_board(
     assert client.get("/api/simulate", params={"game": "Nobody @ Nowhere"}).status_code == 404
     perfect = client.get("/api/perfect").json()
     assert perfect["props"] == [] and perfect["recap"] is None       # no game logs in this fixture
+
+
+
+def test_the_board_carries_each_stats_settled_x_plus_record(client, monkeypatch):
+    settled = _alt().assign(status="settled", is_pick=True, result="win", pnl_units=1.3)
+    monkeypatch.setattr(service, "load_alt", lambda: settled)
+    monkeypatch.setattr(service, "load_alt_stats", pd.DataFrame)
+    service.clear_cache()
+    record = client.get("/api/board").json()["x_plus_record"]
+    bettable = settled[settled["threshold"].map(nba_alt.bettable)]
+    if len(bettable):
+        assert record["points"]["wins"] == len(bettable) and record["points"]["units"] > 0
+    assert set(record) <= {"points"}

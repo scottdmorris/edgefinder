@@ -50,15 +50,17 @@ _MIN_PROB, _MAX_PROB = 0.001, 0.999
 # X+ picks: their single fixed spread overrates long shots, and over their first 1,250 graded
 # X+ picks (to 2026-11-13) they returned about -25%, against about -6% for the context models.
 NO_X_PLUS_PICKS = frozenset({nba_points.MODEL_VERSION, nba_minutes_points.MODEL_VERSION})
-# FanDuel's points X+ market is offered in steps of 5 (10+, 15+, 20+ ...). The feeds also list
-# every rung in between (alternate lines a bettor can't pick there), so only these are recorded
-# from 2026-11-24 and shown on the board.
-BETTABLE_STEP = 5
+# FanDuel's X+ markets come in steps: points 10+, 15+, 20+ ...; rebounds and assists 2+, 4+, 6+ ...;
+# threes 1+, 2+, 3+ ... The feeds also list every rung in between (alternate lines a bettor can't
+# pick there), so only points rungs on the step are recorded from 2026-11-24, and only rungs on
+# each stat's step are shown on the board.
+BETTABLE_STEPS = {"points": 5, "rebounds": 2, "assists": 2, "threes": 1}
+BETTABLE_STEP = BETTABLE_STEPS["points"]
 
 
-def bettable(threshold: float) -> bool:
-    """Whether FanDuel's points X+ market offers this rung."""
-    return float(threshold) % BETTABLE_STEP == 0
+def bettable(threshold: float, stat: str = "points") -> bool:
+    """Whether FanDuel's X+ market for `stat` offers this rung."""
+    return float(threshold) % BETTABLE_STEPS.get(stat, 1) == 0
 
 
 def is_pick(ev: float, model_p: float, market_p: float, model_version: str | None = None) -> bool:

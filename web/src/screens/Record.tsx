@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api, type ModelRecord, type RecordData } from '../lib/api'
 import { american } from '../lib/ladder'
 import { MissReport } from '../components/MissReport'
+import { SpreadTrial } from '../components/SpreadTrial'
 import { Empty, Pills, Section, StatStrip } from '../components/ui'
 
 const SERIES = ['#eff3f4', '#8b98a5', '#f5b83d', '#00ba7c', '#1d9bf0']
@@ -51,6 +52,7 @@ export function Record() {
         <p className="mt-2 text-xs text-muted">Offers are unique suggestions returned by the app, not clicks or real wagers. Suggestions can share legs. Trial {data.suggestions.protocol.id}: first qualifying two-leg FanDuel slip each day, Context v2, different games. Review after {data.suggestions.protocol.review_after_slips} graded slips across at least {data.suggestions.protocol.review_after_game_days} game days. No profitability claim before that review. Payouts are simulated, before fees.
           {data.suggestions.long_shot && ' Long shot trial: the first qualifying 8–10-leg Kalshi slip each day, Context v2, at most two players a game. On last season’s markets slips like this lost money at real prices, so this records whether that holds, not an edge.'}</p>
       </Section>}
+      {data.spread_trial && <SpreadTrial trial={data.spread_trial} />}
       <Models models={data.models} />
       {data.miss_report && <MissReport rows={data.miss_report} />}
       <Profit running={data.running} models={data.models} />

@@ -307,9 +307,9 @@ def test_each_leg_carries_whether_it_is_the_models_tracked_pick(monkeypatch):
     table = candidates(main, extra).set_index("Leg")["model_pick"]
     assert table.to_dict() == {"Jaylen Brown · Over 24.5 points": False,
                                "Jaylen Brown · Under 24.5 points": True,
-                               "Jaylen Brown · 25+ points": False}   # X+ picks are not marked
-    monkeypatch.setattr(nba_parlay, "MARK_X_PLUS_PICKS", True)
-    assert candidates(main, extra).set_index("Leg")["model_pick"]["Jaylen Brown · 25+ points"]
+                               "Jaylen Brown · 25+ points": True}
+    monkeypatch.setattr(nba_parlay, "MARK_X_PLUS_PICKS", False)
+    assert not candidates(main, extra).set_index("Leg")["model_pick"]["Jaylen Brown · 25+ points"]
     main.loc[0, "pick_side"] = None
     extra.loc[0, "is_pick"] = False
     assert not candidates(main, extra)["model_pick"].any()
@@ -319,3 +319,40 @@ def test_the_board_offers_only_the_x_plus_rungs_fanduel_lists():
     extra = pd.concat([alt(), alt().assign(threshold=23)], ignore_index=True)   # 25+ and an old 23+
     legs = candidates(ledger(), extra)
     assert sorted(legs.loc[legs["Side"].str.endswith("+"), "Side"]) == ["25+"]
+
+
+
+def _rebound_rungs(*thresholds, version="ewma-v1"):
+    from edgefinder.tracking import nba_alt_stats
+    lines = [{"player": "Jaylen Brown", "line": n - 0.5, "over_odds": 150} for n in thresholds]
+    rows = nba_alt_stats.build_rows(EVENT, lines, {"Jaylen Brown": {"player_id": 1, "mean": 7.0}},
+                                    WHEN, "2026-11-04", model_version=version, stat="rebounds")
+    return pd.DataFrame(rows, columns=nba_alt_stats.COLUMNS)
+
+
+def test_rebounds_x_plus_rungs_reach_the_board_on_fanduels_even_steps_only():
+    rebounds = ledger().assign(stat="rebounds")
+    table = nba_parlay.candidate_legs(rebounds, alt(), "2026-11-04", "ewma-v1", "rebounds", "fanduel",
+                                      stat_ladders=_rebound_rungs(4, 5, 6, 8))
+    rungs = table[table["Side"].str.endswith("+")]
+    assert sorted(rungs["Side"]) == ["4+", "6+", "8+"]              # 5+ isn't offered
+    assert set(rungs["stat_key"]) == {"rebounds"} and set(rungs["Stat"]) == {"Rebounds"}
+    assert set(rungs["projection_model"]) == {"ewma-v1"}
+
+
+def test_another_models_board_borrows_the_rolling_averages_rungs_and_other_books_get_none():
+    rebounds = ledger().assign(stat="rebounds")
+    ladders = _rebound_rungs(6)
+    shown = nba_parlay.candidate_legs(rebounds, alt(), "2026-11-04", "context-v2", "rebounds", "fanduel",
+                                      stat_ladders=ladders)
+    assert list(shown.loc[shown["Side"].str.endswith("+"), "Side"]) == ["6+"]
+    elsewhere = nba_parlay.candidate_legs(rebounds.assign(book="kalshi"), alt(), "2026-11-04", "ewma-v1",
+                                          "rebounds", "kalshi", stat_ladders=ladders)
+    assert not elsewhere["Side"].str.endswith("+").any()
+
+
+def test_each_stat_has_its_own_x_plus_steps():
+    assert [n for n in range(1, 13) if nba_alt.bettable(n)] == [5, 10]
+    assert [n for n in range(1, 9) if nba_alt.bettable(n, "rebounds")] == [2, 4, 6, 8]
+    assert [n for n in range(1, 9) if nba_alt.bettable(n, "assists")] == [2, 4, 6, 8]
+    assert [n for n in range(1, 5) if nba_alt.bettable(n, "threes")] == [1, 2, 3, 4]

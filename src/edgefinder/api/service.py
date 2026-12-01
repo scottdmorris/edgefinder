@@ -21,7 +21,7 @@ from ..betting import correlated, odds_math
 from ..data import job_health, nba_live, nba_moneylines, nba_players, nba_stats
 from ..data.nba_snapshot_plan import EASTERN
 from ..models import nba_stat_model
-from ..tracking import nba_alt, nba_paper, nba_parlay, nba_view, price_gaps
+from ..tracking import nba_alt, nba_alt_stats, nba_paper, nba_parlay, nba_view, price_gaps
 from . import suggestion_service
 
 CACHE_SECONDS = 60
@@ -89,6 +89,11 @@ def load_ledger() -> pd.DataFrame:
 
 def load_alt() -> pd.DataFrame:
     return cached(("alt",), nba_alt.load_ledger)
+
+
+def load_alt_stats() -> pd.DataFrame:
+    """FanDuel's rebounds, assists and threes X+ rungs (the paper trial's ledger)."""
+    return cached(("alt_stats",), nba_alt_stats.load_ledger)
 
 
 def load_moneylines() -> pd.DataFrame:
@@ -233,7 +238,7 @@ def candidate_rows(date: str | None, book: str | None, model: str | None) -> tup
 
     def build() -> pd.DataFrame:
         return nba_parlay.all_candidates(load_ledger(), load_alt(), date, model, book, found,
-                                         _minutes())
+                                         _minutes(), stat_ladders=load_alt_stats())
     def identified() -> pd.DataFrame:
         table = build().copy()
         # Deterministic IDs, never positions: a snapshot adding or reordering rows
@@ -328,7 +333,39 @@ def board(date: str | None = None, book: str | None = None, model: str | None = 
         "games": games, "legs": legs, "gaps": gaps,
         "steady": steady_for(chosen["date"], table),
         "styles": list(nba_parlay.STYLES), "default_style": nba_parlay.DEFAULT_STYLE,
+        "x_plus_record": x_plus_record(chosen["model"], table),
     }
+
+
+def x_plus_record(model: str, table: pd.DataFrame) -> dict[str, dict]:
+    """Each stat's settled X+ picks on the rungs FanDuel offers, by the model whose X+ legs the
+    board shows for that stat: the record the X+ stars sit beside."""
+    def build() -> dict[str, dict]:
+        out = {}
+        sources = {"points": load_alt()}
+        stats_ledger = load_alt_stats()
+        for stat in ("rebounds", "assists", "threes"):
+            if not stats_ledger.empty and "stat" in stats_ledger.columns:
+                sources[stat] = stats_ledger[stats_ledger["stat"] == stat]
+        for stat, ledger in sources.items():
+            if ledger.empty:
+                continue
+            versions = set(table.loc[(table["stat_key"] == stat) & table["Side"].str.endswith("+"),
+                                     "projection_model"]) if not table.empty else set()
+            version = model if model in versions or stat == "points" else next(iter(versions), None)
+            if version is None:
+                continue
+            picks = ledger[(ledger["model_version"] == version) & (ledger["status"] == "settled")
+                           & (ledger["is_pick"].astype(str) == "True")
+                           & ledger["threshold"].map(lambda t, s=stat: nba_alt.bettable(t, s))]
+            if picks.empty:
+                continue
+            wins = int((picks["result"] == "win").sum())
+            units = float(picks["pnl_units"].sum())
+            out[stat] = {"model": model_short(version), "wins": wins, "losses": int(len(picks) - wins),
+                         "units": round(units, 2), "roi_pct": round(100 * units / len(picks), 1)}
+        return out
+    return cached(("x_plus_record", model), build, 600)
 
 
 def _model_options(versions: list[str], book: str) -> list[dict]:

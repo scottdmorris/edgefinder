@@ -120,7 +120,10 @@ export type Board = {
   steady: Steady[]
   styles: string[]
   default_style: string
+  /** each stat's settled X+ picks on FanDuel's rungs, by the model whose X+ legs are shown */
+  x_plus_record?: Record<string, XPlusRecord>
 }
+export type XPlusRecord = { model: string; wins: number; losses: number; units: number; roi_pct: number }
 
 export type Idea = { legs: number[]; chance_pct: number; pays: number; ev_pct: number;
   tracked_id?: string | null; break_even_pct?: number; price_basis?: string }
@@ -272,8 +275,19 @@ export type MissReportRow = MissMetrics & {
   disagreement: { n: number; share: number; plus_minus: number } | null
 }
 
+export type SpreadTrialData = {
+  wins: number; losses: number; pushes: number; pending: number; graded: number
+  hit_pct: number | null; roi_pct: number | null; units: number
+  recent: {
+    event_id: string; away: string; home: string; locked_at: string
+    model_away: number; model_home: number; model_margin: number; gap: number
+    side: 'away' | 'home'; line: number; odds: number; result: 'win' | 'loss' | 'push' | 'pending'
+  }[]
+}
+
 export type RecordData = {
   miss_report?: MissReportRow[]
+  spread_trial?: SpreadTrialData
   suggestions?: { offered: SuggestionFacts; experiment: SuggestionFacts; long_shot?: SuggestionFacts;
     long_shot_previous?: SuggestionFacts | null; long_shot_protocol?: { id: string };
     protocol: { id: string; review_after_slips: number; review_after_game_days: number } }

@@ -1,6 +1,8 @@
 """Game moneylines from PropLine's bulk request: parsed, archived per due game, and turned
 into each side's no-vig win chance. Nothing here touches the real API."""
 
+import datetime as dt
+
 import pandas as pd
 import pytest
 
@@ -113,3 +115,44 @@ def test_the_snapshot_job_archives_moneylines_and_survives_their_failure(monkeyp
     script.archive_propline([task], None)                       # logged, not raised
     assert len(props) == 1                                      # the props archive still ran
     assert len(pd.read_csv(nba_moneylines.MONEYLINES_PATH)) == 2
+
+
+def test_snapshot_locks_a_spread_using_only_projections_available_at_quote_time(monkeypatch):
+    script = _script()
+    trial = script.spread_trial
+    now = dt.datetime.now(dt.timezone.utc)
+    event = EVENT | {"commence_time": (now + dt.timedelta(hours=1)).isoformat()}
+    game = GAME | {"commence_time": event["commence_time"], "bookmakers": [
+        {"key": "draftkings", "markets": [{"key": "spreads", "line_type": "main", "outcomes": [
+            {"side": "home", "point": -1.5, "price": -120}, {"side": "away", "point": 1.5, "price": 100},
+        ]}]}]}
+    day = script.nba_snapshot_plan.tip_date(event)
+    locked_projection = script.nba_paper.build_ledger_rows(
+        event, [{"player": "LaMelo Ball", "line": 23.5, "over_odds": -110, "under_odds": -110}],
+        {"LaMelo Ball": {"player_id": 1, "mean": 28}}, (now - dt.timedelta(minutes=1)).isoformat(),
+        day, model_version=trial.MODEL)
+    future_projection = locked_projection[0] | {
+        "recorded_at": (now + dt.timedelta(minutes=30)).isoformat(), "model_mean": 99,
+    }
+    monkeypatch.setattr(script.propline, "get_api_key", lambda: "test-only")
+    monkeypatch.setattr(script.propline, "fetch_slate", lambda: ([game], 999))
+    monkeypatch.setattr(script.nba_paper, "load_ledger", lambda: pd.DataFrame(locked_projection + [future_projection]))
+    monkeypatch.setattr(script.nba_alt, "load_ledger", lambda: pd.DataFrame(columns=script.nba_alt.COLUMNS))
+
+    def scores(roster, date, away, home, history):
+        assert set(roster["projection"]) == {28}
+        assert (away, home, date) == ("MEM", "CHA", day)
+        return {away: {"projected": 105}, home: {"projected": 115}}
+
+    monkeypatch.setattr(script.showcase, "game_scores", scores)
+    models = type("Models", (), {"games": lambda self: pd.DataFrame({
+        "season": [script.nba_stats.current_season(now.date())],
+    })})()
+    tasks = [script.nba_snapshot_plan.SnapshotTask(event, "late")]
+    script.archive_propline(tasks, models)
+    script.archive_propline(tasks, models)
+    saved = trial.load()
+    assert len(saved) == 1
+    pick = saved.iloc[0]
+    assert (pick.model_margin, pick.home_spread, pick.line, pick.odds, pick.gap) == (10, -1.5, -1.5, -120, 8.5)
+    assert pd.Timestamp(pick.quoted_at) <= pd.Timestamp(pick.locked_at) < pd.Timestamp(pick.commence_time)

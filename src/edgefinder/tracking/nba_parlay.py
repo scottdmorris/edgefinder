@@ -26,10 +26,10 @@ DEFAULTS = {"stat": STAT, "book": BOOK}      # what an old ledger row without th
 COLUMNS = ["Leg", "Stat", "stat_key", "Game", "Player", "Side", "Odds", "Model %", "Market %", "Blended %",
            "Leg EV %", "player_id", "event_id", "is_over", "prob", "line",
            "away_abbr", "home_abbr", "projection", "projection_model", "model_pick"]
-# X+ picks are tracked but not marked on the board: on the rungs FanDuel offers (10+, 15+ ...)
-# every model's settled X+ picks had lost money to 2026-11-24 (context-v2 28-47, -20%; context-v1
-# -9%; the others -23% and worse). Over / Under picks are marked.
-MARK_X_PLUS_PICKS = False
+# X+ picks are marked on the board, each stat's settled X+ record shown beside them (x_plus_record):
+# to 2026-11-24 they had lost money on FanDuel's rungs (context-v2 28-47, -20%), so the record is
+# the honest company for the star.
+MARK_X_PLUS_PICKS = True
 SUGGESTION_POOL = 16       # best legs considered when searching for slips
 SAME_GAME_POOL = 10        # inside one game, fewer: every combination is priced with correlations
 # Different players' bets in one game move together only a little (the measured values
@@ -251,14 +251,15 @@ def version_for(available: list[str], wanted: str) -> str:
 def all_candidates(ledger: pd.DataFrame, alt_ledger: pd.DataFrame, game_date: str,
                    model_version: str, book: str, found: dict,
                    minutes: dict[int, float] | None = None,
-                   curves: dict | None = None) -> pd.DataFrame:
+                   curves: dict | None = None,
+                   stat_ladders: pd.DataFrame | None = None) -> pd.DataFrame:
     """Every leg a source offers that day, across all stats, as one table (points first,
     then rebounds, assists, threes), so one slip can mix them. Each stat uses the chosen
     model when it priced that stat and the baseline when it didn't."""
     frames = [
         candidate_legs(ledger, alt_ledger, game_date,
                        version_for(found[book][stat], model_version), stat, book,
-                       minutes, curves)
+                       minutes, curves, stat_ladders)
         for stat in nba_stat_model.STATS if stat in found.get(book, {})]
     frames = [f for f in frames if not f.empty]
     if not frames:
@@ -269,9 +270,11 @@ def all_candidates(ledger: pd.DataFrame, alt_ledger: pd.DataFrame, game_date: st
 def candidate_legs(ledger: pd.DataFrame, alt_ledger: pd.DataFrame, game_date: str,
                    model_version: str, stat: str = STAT, book: str = BOOK,
                    minutes: dict[int, float] | None = None,
-                   curves: dict | None = None) -> pd.DataFrame:
+                   curves: dict | None = None,
+                   stat_ladders: pd.DataFrame | None = None) -> pd.DataFrame:
     """Every over, under and X+ leg one model priced on a date, for one stat and one
-    price source. X+ legs exist only for FanDuel points.
+    price source. X+ legs are FanDuel's: points from `alt_ledger`, rebounds, assists and threes
+    from `stat_ladders` (tracking/nba_alt_stats.py, priced by the rolling average).
 
     With `minutes` (each player's average over his last 10 games), a points leg's model chance
     is corrected for how often that model's chances came true for players in that role
@@ -285,6 +288,8 @@ def candidate_legs(ledger: pd.DataFrame, alt_ledger: pd.DataFrame, game_date: st
     rows = _over_under_rows(ledger, game_date, model_version, stat, book, model_over)
     if stat == STAT and book == BOOK:
         rows += _x_plus_rows(alt_ledger, game_date, model_version, model_over)
+    elif book == BOOK and stat_ladders is not None:
+        rows += _x_plus_stat_rows(stat_ladders, game_date, stat, model_version)
     if not rows:
         return pd.DataFrame(columns=COLUMNS)
     table = pd.DataFrame(rows)
@@ -329,6 +334,24 @@ def _x_plus_rows(alt_ledger: pd.DataFrame, game_date: str, model_version: str,
         _leg_row(f"{row.player} · {int(row.threshold)}+ {STAT}", row, f"{int(row.threshold)}+",
                  row.over_odds, model_over(row, row.model_p) if model_over else row.model_p,
                  row.market_p, True, row.threshold - 0.5, STAT,
+                 MARK_X_PLUS_PICKS and str(getattr(row, "is_pick", "")) == "True")
+        for row in day.itertuples()
+    ]
+
+
+def _x_plus_stat_rows(ladders: pd.DataFrame, game_date: str, stat: str, model_version: str) -> list[dict]:
+    """FanDuel's rebounds, assists and threes X+ rungs. Only the rolling average prices them, so
+    its rows stand in when the chosen model has none."""
+    if ladders.empty:
+        return []
+    day = ladders[(ladders["game_date"] == game_date) & (ladders["stat"] == stat)]
+    mine = day[day["model_version"] == model_version]
+    day = mine if len(mine) else day
+    day = day[day["threshold"].map(lambda t: bettable(t, stat))]
+    noun = nba_stat_model.STATS[stat].label.lower()
+    return [
+        _leg_row(f"{row.player} · {int(row.threshold)}+ {noun}", row, f"{int(row.threshold)}+",
+                 row.over_odds, row.model_p, row.market_p, True, row.threshold - 0.5, stat,
                  MARK_X_PLUS_PICKS and str(getattr(row, "is_pick", "")) == "True")
         for row in day.itertuples()
     ]

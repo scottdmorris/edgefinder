@@ -37,15 +37,17 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from edgefinder.api import showcase  # noqa: E402
 from edgefinder.api.suggestion_service import capture_nightly  # noqa: E402
 
 from edgefinder.data import (  # noqa: E402
-    job_health, nba_game_lines, nba_injuries, nba_moneylines, nba_props, nba_snapshot_plan, nba_stats, propline)
+    job_health, nba_game_lines, nba_injuries, nba_moneylines, nba_players, nba_props,
+    nba_snapshot_plan, nba_stats, propline)
 from edgefinder.models import (  # noqa: E402
     nba_context_points, nba_context_v2, nba_minutes_points, nba_points, nba_stat_model)
 from edgefinder.tracking import (  # noqa: E402
     book_gaps, ev_log, ev_screen, gap_log, nba_alt, nba_alt_stats, nba_kalshi_ledger, nba_paper,
-    nba_recording, price_gaps)
+    nba_parlay, nba_recording, price_gaps, spread_trial)
 
 log = logging.getLogger("nba_props_snapshot")
 
@@ -315,6 +317,51 @@ def plan_kalshi_only(events: list[dict], now: dt.datetime) -> list[nba_snapshot_
         return []
 
 
+def record_spread_trial(games: list[dict], due: list[nba_snapshot_plan.SnapshotTask],
+                        captured: dt.datetime, models: Models) -> int:
+    quotes = []
+    for task in due:
+        fresh = nba_game_lines.pregame(games, task.event, captured)
+        if fresh is None:
+            continue
+        tip, lines = fresh
+        quotes.extend((task.event, tip, line) for line in lines if line["book"] == spread_trial.BOOK)
+    if not quotes:
+        return 0
+
+    def available(frame: pd.DataFrame) -> pd.DataFrame:
+        recorded = pd.to_datetime(frame["recorded_at"], utc=True, format="mixed", errors="coerce")
+        return frame[recorded <= captured]
+
+    ledger, alt = available(nba_paper.load_ledger()), available(nba_alt.load_ledger())
+    matchups = []
+    for event, tip, quote in quotes:
+        event_id, date = str(event["event_id"]), nba_snapshot_plan.tip_date(event)
+        rows = ledger[ledger["event_id"].astype(str) == event_id]
+        if nba_paper.scope(rows, model_version=spread_trial.MODEL, book=spread_trial.PROJECTION_BOOK,
+                           stat="points").empty:
+            continue
+        away, home = (nba_players.team_abbreviation(event[key]) for key in ("away", "home"))
+        if away and home:
+            matchups.append((event, tip, quote, date, rows, away, home))
+    if not matchups:
+        return 0
+    history = models.games()
+    history = history[history["season"].isin(nba_stats.recent_seasons(captured.date(), 2))]
+    picks = []
+    for event, tip, quote, date, rows, away, home in matchups:
+        rungs = alt[alt["event_id"].astype(str) == str(event["event_id"])]
+        roster = nba_parlay.all_candidates(rows, rungs, date, spread_trial.MODEL,
+                                           spread_trial.PROJECTION_BOOK, nba_parlay.sources(rows, date))
+        scores = showcase.game_scores(roster, date, away, home, history)
+        if scores:
+            pick = spread_trial.candidate(event, quote, tip, captured,
+                                          scores[away]["projected"], scores[home]["projected"])
+            if pick:
+                picks.append(pick)
+    return spread_trial.lock(picks)
+
+
 def archive_propline(due: list[nba_snapshot_plan.SnapshotTask], models: Models) -> None:
     """Save PropLine's FanDuel and DraftKings lines (all four stats) for the games due this
     run, and price FanDuel's rebounds, assists and threes for the early ones. One request;
@@ -323,7 +370,8 @@ def archive_propline(due: list[nba_snapshot_plan.SnapshotTask], models: Models) 
         return
     try:
         games, left = propline.fetch_slate()
-        fetched_at = dt.datetime.now(dt.timezone.utc).isoformat()
+        captured = dt.datetime.now(dt.timezone.utc)
+        fetched_at = captured.isoformat()
         saved = propline.archive(games, [(task.event, task.phase) for task in due], fetched_at)
         log.info("PropLine lines saved: %d (%s requests left today)", saved, left)
     except Exception:
@@ -340,6 +388,10 @@ def archive_propline(due: list[nba_snapshot_plan.SnapshotTask], models: Models) 
             games, [(task.event, task.phase) for task in due], fetched_at))
     except Exception:
         log.exception("Game line snapshot failed; the FanDuel snapshot is unaffected")
+    try:
+        log.info("Spread gap trial: %d new picks", record_spread_trial(games, due, captured, models))
+    except Exception:
+        log.exception("Spread gap trial could not lock picks; prop tracking continues")
     early = [task.event for task in due if task.phase == "early"]
     if not early:
         return

@@ -183,7 +183,7 @@ export function Parlay() {
         {chosenGame ? (
           <div className="mt-6">
             <GameProps key={chosenGame.game} game={chosenGame} legs={shown} selected={slip.legs} toggle={slip.toggle}
-              kalshi={board.book === 'kalshi'} onBack={() => setGame(ALL)}>
+              kalshi={board.book === 'kalshi'} onBack={() => setGame(ALL)} xPlusRecord={board.x_plus_record}>
               <GameBreakdown key={`${marketKey}|${boardRevision}`} market={chosen} game={chosenGame.game} />
               <GameSim market={chosen} game={chosenGame} />
             </GameProps>

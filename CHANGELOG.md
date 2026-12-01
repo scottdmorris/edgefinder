@@ -26,10 +26,37 @@ Newest first. Dates are when the work was committed.
   buttons and is described as a paper test, not advice. Nothing is published or posted.
 - On tonight's live slate (9 games, 26 books, 8,921 lines) the screen flagged 98 sides at 3%+
   and 38 at 5%+, most of them at prediction markets and smaller books.
-- Validation (after merging main as of 2026-11-27): `pytest` 1,584 passed; `ruff check`
-  clean; `tsc -b` clean; `vitest` 114 passed;
+- Validation (after merging main as of 2026-12-01): `pytest` 1,595 passed; `ruff check`
+  clean; `tsc -b` clean; `vitest` 116 passed;
   `oxlint` warnings only in files this change did not touch; one live PropLine request to see
   which books it carries. Not checked in the running app.
+
+### X+ ("flat") lines for every stat, first on a game's page, with the model's chances
+
+- Rebounds, assists and threes X+ rungs from FanDuel (recorded by the paper trial since
+  2026-11-24, priced by the rolling average) now reach the board beside points, on each stat's
+  steps: points 5, 10, 15 ...; rebounds and assists 2+, 4+, 6+ ...; threes 1+, 2+, 3+ ...
+  (`nba_alt.BETTABLE_STEPS`; the feed lists every rung in between).
+- A game's page opens each stat on its X+ ladder; Over / Under is the second tab.
+- Every rung shows the model's chance of reaching it under the price, and the model's X+ picks
+  are starred again, with that stat's settled X+ record on FanDuel's rungs beside them
+  (`x_plus_record` on the board). To 2026-11-30: points (Shot profile) 47-68, -15.6 units;
+  rebounds 38-58, -11.2; assists 39-38, +5.0; threes 38-62, -13.3 (Recent average).
+- Validation: `pytest` 1,571 passed; `ruff check` clean; `vitest` 114 passed; `npm run build`
+  (tsc and vite) succeeded; checked LAL @ HOU's rebounds X+ ladder in the app.
+
+### 6+ point spread paper trial
+
+- The snapshot job locks the first qualifying DraftKings spread for each game,
+  using Shot profile projections from the FanDuel prop board and a gap of at
+  least six points. It records the projected score, line, odds, and both quote
+  and lock times before tip. The trial starts with new snapshots.
+- The settle job grades the locked side from the completed box score. Record
+  shows wins, losses, pushes, pending games, hit rate, flat-unit ROI, and recent
+  locked picks. Pushes refund the unit and stay out of the hit-rate denominator.
+- Validation covered 1,567 Python tests, 114 web tests, the production build,
+  Ruff, the CI Bandit check, and Chrome Record checks at 320, 390 and 1440 px
+  using an isolated trial ledger. Web lint reported eight existing warnings.
 
 ### Game breakdown on Parlay
 
