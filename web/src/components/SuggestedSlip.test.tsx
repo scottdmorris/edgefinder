@@ -57,16 +57,16 @@ const quick = (kind: QuickAdd['kind'], player: string, legId: number | null): Qu
 
 it('lists quick adds of every kind, filters by kind, and adds one to the slip', () => {
   const toggle = vi.fn()
-  render(<QuickAdds items={[quick('Model pick', 'Pick Guy', 7), quick('Steady', 'Steady Guy', 8)]} selected={[8]} toggle={toggle} />)
+  render(<QuickAdds items={[quick('★ Model + price', 'Pick Guy', 7), quick('Model X+', 'Steady Guy', 8)]} selected={[8]} toggle={toggle} />)
   expect(screen.getByRole('button', { name: 'Remove Steady Guy Under 9.5 points' }).getAttribute('aria-pressed')).toBe('true')
   fireEvent.click(screen.getByRole('button', { name: 'Add Pick Guy Under 9.5 points' }))
   expect(toggle).toHaveBeenCalledWith(7)
-  fireEvent.click(screen.getByRole('radio', { name: 'Steady' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Model X+' }))
   expect(screen.queryByText('Pick Guy')).toBeNull()
 })
 
 it('says why a pick cannot be added when this price source lacks its number', () => {
-  render(<QuickAdds items={[{ ...quick('Model pick', 'Pick Guy', null), missing: "FanDuel line. Kalshi doesn't offer this number." }]} selected={[]} toggle={vi.fn()} />)
+  render(<QuickAdds items={[{ ...quick('★ Model + price', 'Pick Guy', null), missing: "FanDuel line. Kalshi doesn't offer this number." }]} selected={[]} toggle={vi.fn()} />)
   expect(screen.getByText('Pick Guy')).toBeTruthy()
   expect(screen.getByText("FanDuel line. Kalshi doesn't offer this number.")).toBeTruthy()
   expect(screen.queryByRole('button')).toBeNull()

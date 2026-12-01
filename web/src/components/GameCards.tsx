@@ -48,7 +48,7 @@ export function GameCards({ games, value, all, onChange, layout = 'row', picks =
       const on = value === g.game
       const players = `${g.players ?? 0} player${g.players === 1 ? '' : 's'}`
       const count = picks[g.game] ?? 0
-      const pickText = count ? `${count} model pick${count === 1 ? '' : 's'}` : ''
+      const pickText = count ? `${count} pick${count === 1 ? '' : 's'}` : ''
       const away = g.away ?? g.short.split(' @ ')[0]
       const home = g.home ?? g.short.split(' @ ')[1]
       const [awayPrice, homePrice] = [sidePrice(g.moneyline, 'away'), sidePrice(g.moneyline, 'home')]

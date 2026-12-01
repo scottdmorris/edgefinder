@@ -1,12 +1,12 @@
-// Single bets worth a look, in one sideways row: what a model likes, where the two price
-// sources disagree, and legs a player nearly always reaches. Each card says which it is.
+// Single bets worth a look, in one sideways row: where the model and the price agree, where only
+// the price beats the other books, and the model's X+ picks. Each card says which it is.
 import { useState } from 'react'
 import { american } from '../lib/ladder'
 import { Photo, Pills } from './ui'
 
 export type QuickAdd = {
   key: string
-  kind: 'Model pick' | 'Price gap' | 'Steady'
+  kind: QuickKind
   player: string
   photo: string
   bet: string
@@ -23,9 +23,9 @@ export type QuickAdd = {
 }
 
 const ALL = 'All'
-const LABELS: Record<string, string> = { 'Model pick': 'Model picks', 'Price gap': 'Price gaps', Steady: 'Steady' }
-const TONE: Record<QuickAdd['kind'], string> = {
-  'Model pick': 'bg-accent/15 text-accent', 'Price gap': 'bg-good/15 text-good', Steady: 'bg-raised-2 text-muted',
+export type QuickKind = '★ Model + price' | 'Price' | 'Model X+'
+const TONE: Record<QuickKind, string> = {
+  '★ Model + price': 'bg-good/15 text-good', Price: 'bg-accent/15 text-accent', 'Model X+': 'bg-raised-2 text-muted',
 }
 
 export function QuickAdds({ items, selected, toggle }: { items: QuickAdd[]; selected: number[]; toggle: (id: number) => void }) {
@@ -37,7 +37,7 @@ export function QuickAdds({ items, selected, toggle }: { items: QuickAdd[]; sele
   return (
     <div>
       {kinds.length > 1 && <Pills value={active} onChange={setKind}
-        options={[ALL, ...kinds].map((name) => ({ id: name, label: LABELS[name] ?? name }))} />}
+        options={[ALL, ...kinds].map((name) => ({ id: name, label: name }))} />}
       <div className="no-scrollbar -mx-4 mt-3 flex snap-x gap-2.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
         {shown.map((item) => {
           const on = item.legId !== null && selected.includes(item.legId)

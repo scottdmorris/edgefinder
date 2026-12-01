@@ -4,6 +4,23 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Three tabs, and ★ means the model and the price agree
+
+- Over / Under legs are tagged Model (the model's pick), Price (FanDuel pays at least 3% over
+  the other books' no-vig price, from the +EV screen) or Both. ★ now marks Both; a price-only side
+  shows a lighter +EV mark. X+ rungs keep the model's picks as their ★ (too few books list them for
+  a price check). Price tags appear once the snapshot job has archived every book's lines.
+- Record's new "What the ★ should mean" section grades Model, Price and Both over the same days
+  (`/api/signals`, `tracking/signals.py`); Both is the overlap of the two existing ledgers.
+- The app is three tabs: Parlay, Live and Record. Parlay opens with Top picks (Both, then
+  Price, then X+ model picks) in place of Quick adds, the Picks tab and the +EV list; the game
+  simulation waits behind "Watch sim"; Perfect Props and the slip-photo check are gone from the page.
+  Last night is the top of Record; trials, audit trail and breakdowns sit under Details. Old
+  `#/review` and `#/picks` links open Record and Parlay; player pages still open from `#/players`.
+- Validation: `pytest` 1,600 passed; `ruff check` clean; `vitest` 119 passed; `npm run build`
+  succeeded; `npm run lint` reported existing warnings only; checked Parlay, a game page and
+  Record in the app.
+
 ### A +EV screen: every book's price against the rest of the market (paper test)
 
 - PropLine's one request a run now asks for every book instead of FanDuel and DraftKings only.

@@ -6,7 +6,6 @@ import datetime as dt
 
 import pandas as pd
 
-from ..data import propline
 from ..data.nba_snapshot_plan import tip_date
 from ..tracking import ev_log, ev_screen, nba_parlay, nba_view
 from . import service
@@ -16,11 +15,11 @@ STAT_WORDS = {"points": "points", "rebounds": "rebounds", "assists": "assists", 
 
 
 def load_snapshots() -> pd.DataFrame:
-    return service.cached(("propline_all",), lambda: propline.load_snapshots(books=None))
+    return service.load_all_books()
 
 
 def load_log() -> pd.DataFrame:
-    return service.cached(("ev_log",), ev_log.load)
+    return service.load_ev_log()
 
 
 def _valid_date(date: str) -> str:

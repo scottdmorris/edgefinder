@@ -1,9 +1,11 @@
-// Parlay: one suggested slip up front, quick adds beside it, then every prop. The day, price
-// source, model and game sit in one summary row that opens into the full choices.
+// Parlay: the day's top picks, the games, then a game's props, a suggested slip and your slip.
+// ★ marks a side the model and the price agree on (X+ rungs: the model's picks). The day, price
+// source and model sit in one summary row that opens into the full choices.
 import { useEffect, useMemo, useState } from 'react'
-import { api, type Board, type EvLines as EvData, type Idea, type Leg, type Market, type Picks } from '../lib/api'
+import { api, type Board, type BoardGame, type Idea, type Leg, type Market } from '../lib/api'
 import { american, money } from '../lib/ladder'
 import { useSlip } from '../lib/slip'
+import { topPicks, withStars, type TopPick } from '../lib/signals'
 import { Empty, Pills, Section } from '../components/ui'
 import { BookBadge } from '../components/BookBadge'
 import { SlipPanel } from '../components/SlipPanel'
@@ -12,15 +14,11 @@ import { GameCards } from '../components/GameCards'
 import { GameProps, countPicks } from '../components/GameProps'
 import { GameSim } from '../components/GameSim'
 import { GameBreakdown } from '../components/GameBreakdown'
-import { PerfectProps } from '../components/PerfectProps'
-import { SlipImageReview } from '../components/SlipImageReview'
-import { QuickAdds, type QuickAdd } from '../components/QuickAdds'
+import { QuickAdds, type QuickAdd, type QuickKind } from '../components/QuickAdds'
 import { SuggestedSlip } from '../components/SuggestedSlip'
-import { EvLines } from '../components/EvLines'
 
 const ALL = '__all__'
-const PICKS_SHOWN = 6
-const GAPS_SHOWN = 6
+const TOP_PICKS = 8
 
 function gameFromHash(): string {
   return new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('game') ?? ALL
@@ -48,9 +46,7 @@ export function Parlay() {
   const [refresh, setRefresh] = useState(0)
   const [loading, setLoading] = useState(false)
   const [loadedAt, setLoadedAt] = useState<string | null>(null)
-  const [picks, setPicks] = useState<Picks['liked']>([])
   const [choosing, setChoosing] = useState(false)
-  const [ev, setEv] = useState<EvData | null>(null)
 
   useEffect(() => {
     let live = true
@@ -63,7 +59,9 @@ export function Parlay() {
 
   const chosen: Market = board ? { date: board.date, book: board.book, model: board.model } : {}
   const marketKey = board ? `${board.date}|${board.book}|${board.model}` : null
-  const legsById = useMemo(() => new Map((board?.legs ?? []).map((l) => [l.id, l])), [board])
+  // `pick` becomes "starred": model and price agreeing on Over / Under, the model's picks on X+
+  const legs = useMemo(() => withStars(board?.legs ?? []), [board])
+  const legsById = useMemo(() => new Map(legs.map((l) => [l.id, l])), [legs])
   const slip = useSlip(marketKey, legsById)
   // a game from an old link that is not on this day's board falls back to the games list
   const activeGame = board?.games.some((g) => g.game === game) ? game : ALL
@@ -78,41 +76,21 @@ export function Parlay() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [board, style, activeGame])
 
-  // what the models would bet on this day (FanDuel points lines); none recorded is not an error
-  const day = board?.date
-  useEffect(() => {
-    if (!day) return
-    let live = true
-    api.picks(day).then((p) => live && setPicks(p.liked)).catch(() => live && setPicks([]))
-    return () => { live = false }
-  }, [day, refresh])
-
-  // every book's prices against the others' no-vig average (a paper test); none is not an error
-  useEffect(() => {
-    if (!day) return
-    let live = true
-    api.ev(day).then((e) => live && setEv(e)).catch(() => live && setEv(null))
-    return () => { live = false }
-  }, [day, refresh])
-
   if (error && !board) return <Empty title="Couldn't load the lines" hint={error} />
   if (!board) return <Loading />
 
   const chosenGame = board.games.find((g) => g.game === activeGame)
-  const shown = board.legs.filter((l) => !chosenGame || l.game === chosenGame.game)
-  const gameShort = chosenGame?.short
+  const shown = legs.filter((l) => !chosenGame || l.game === chosenGame.game)
   const otherBook = board.books.find((b) => b.id === 'kalshi' && b.id !== board.book)
     ?? board.books.find((b) => b.id !== board.book)
   const model = board.models.find((m) => m.id === board.model)
-  const bookName = board.books.find((b) => b.id === board.book)?.name ?? board.book
   // games that have tipped off: their pregame prices are gone, so nothing in them is offered
-  const startedShorts = new Set(board.games.filter((g) => g.started).map((g) => g.short))
   const startedGames = new Set(board.games.filter((g) => g.started).map((g) => g.game))
-  const quick = quickAdds(board, picks, activeGame, gameShort, shown, bookName).filter((q) => !startedShorts.has(q.game))
+  const quick = topPicks(shown, startedGames, TOP_PICKS).map(quickAdd)
   const games = [...board.games].sort((a, b) => Number(!!a.started) - Number(!!b.started))   // open games first
   const startedOnSlip = slip.legs.map((id) => legsById.get(id)).filter((l): l is Leg => !!l && startedGames.has(l.game))
   const picksByGame = Object.fromEntries(board.games.map((g) =>
-    [g.game, countPicks(board.legs.filter((l) => l.game === g.game))]))
+    [g.game, countPicks(legs.filter((l) => l.game === g.game))]))
 
   return (
     <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-8">
@@ -185,15 +163,15 @@ export function Parlay() {
             <GameProps key={chosenGame.game} game={chosenGame} legs={shown} selected={slip.legs} toggle={slip.toggle}
               kalshi={board.book === 'kalshi'} onBack={() => setGame(ALL)} xPlusRecord={board.x_plus_record}>
               <GameBreakdown key={`${marketKey}|${boardRevision}`} market={chosen} game={chosenGame.game} />
-              <GameSim market={chosen} game={chosenGame} />
+              <SimButton key={chosenGame.game} market={chosen} game={chosenGame} />
             </GameProps>
           </div>
         ) : (
           <>
+            <TopPicks items={quick} selected={slip.legs} toggle={slip.toggle} />
             <Section title="Games" aside="Tap a game for its props">
               <GameCards games={games} value={game} onChange={setGame} layout="list" picks={picksByGame} />
             </Section>
-            <PerfectProps market={chosen} legsById={legsById} selected={slip.legs} toggle={slip.toggle} />
             <Section title="Find a player" aside="Recorded prices, not live quotes">
               <PropsBrowser legs={shown} selected={slip.legs} toggle={slip.toggle} kalshi={board.book === 'kalshi'} searchOnly
                 other={otherBook && { name: otherBook.name, go: () => setMarket({ date: board.date, book: otherBook.id }) }} />
@@ -205,19 +183,7 @@ export function Parlay() {
           started={!!chosenGame?.started}
           styles={board.styles} style={style} onStyle={setStyle} inUse={slip.legs} onUse={slip.set} />
 
-        {quick.length > 0 && (
-          <Section title="Quick adds" aside={<a href="#/picks" className="underline">every line and projection</a>}>
-            <QuickAdds items={quick} selected={slip.legs} toggle={slip.toggle} />
-          </Section>
-        )}
-
-        {ev && ev.lines.some((l) => !gameShort || l.game_short === gameShort) && (
-          <Section title="+EV lines" aside="Every book vs the others' no-vig average · paper test">
-            <EvLines data={ev} game={gameShort} />
-          </Section>
-        )}
-
-        <SlipImageReview market={chosen} legs={legsById} onApply={slip.set} />
+        {chosenGame && <TopPicks items={quick} selected={slip.legs} toggle={slip.toggle} />}
       </div>
 
       <SlipPanel market={chosen} legs={slip.legs} legsById={legsById} revision={boardRevision}
@@ -226,36 +192,36 @@ export function Parlay() {
   )
 }
 
-// Model picks, price gaps and steady legs in one list, each saying which it is and why.
-// Model picks are made on FanDuel's lines. Price sources offer different numbers, so on
-// another source a pick can only be added when that source lists the very same bet.
-function quickAdds(board: Board, picks: Picks['liked'], game: string, gameShort: string | undefined, shown: Leg[],
-  bookName: string): QuickAdd[] {
-  const everywhere = game === ALL
-  const liked = picks.filter((p) => everywhere || p.game_short === gameShort).slice(0, PICKS_SHOWN).map((p): QuickAdd => {
-    const leg = board.legs.find((l) => l.player_id === p.player_id && l.bet === p.bet)
-    const source = board.book === 'fanduel' ? '' : 'FanDuel '
-    return {
-      key: `pick-${p.player_id}-${p.bet}`, kind: 'Model pick', player: p.player, photo: p.photo,
-      bet: p.bet, odds: leg?.odds ?? p.odds, game: p.game_short,
-      why: `${source}models project ${p.projects} · ${p.agree > 1 ? `${p.agree} models agree` : 'one model'}`,
-      figure: `${source}${p.ev_pct > 0 ? '+' : ''}${p.ev_pct}%`, legId: leg?.id ?? null,
-      missing: !leg ? `FanDuel price shown. ${bookName} doesn't offer this number.` : undefined,
-    }
-  })
-  const gaps = board.gaps.filter((g) => everywhere || shown.some((l) => l.id === g.leg_id)).slice(0, GAPS_SHOWN).map((g): QuickAdd => ({
-    key: `gap-${g.player_id}-${g.bet}`, kind: 'Price gap', player: g.player, photo: g.photo,
-    bet: `${g.bet} points`, odds: g.odds, game: g.game_short,
-    why: `${g.reference} ${g.reference_pct.toFixed(0)}%${g.estimated ? ' (est.)' : ''} vs ${g.price_pct.toFixed(0)}% here`,
-    figure: `+${g.edge_pct.toFixed(1)} pp`, legId: g.leg_id,
-  }))
-  const steady = board.steady.filter((s) => everywhere || s.game === game).map((s): QuickAdd => ({
-    key: `steady-${s.leg_id}`, kind: 'Steady', player: s.player, photo: s.photo,
-    bet: s.bet, odds: s.odds, game: s.game_short,
-    why: `Priced at ${s.price_pct.toFixed(0)}%, so no bargain`,
-    figure: `${s.hits} of ${s.games}`, legId: s.leg_id,
-  }))
-  return [...liked, ...gaps, ...steady]
+const KIND: Record<TopPick['kind'], QuickKind> = { both: '★ Model + price', price: 'Price', model: 'Model X+' }
+
+/** A top pick as a card: why it is here and its headline number. */
+function quickAdd({ leg, kind }: TopPick): QuickAdd {
+  const model = leg.projection_model || 'The model'
+  const why = kind === 'model'
+    ? `${model} gives it ${leg.model_pct?.toFixed(0) ?? '–'}% · no price check on X+ yet`
+    : `Pays over the other books' no-vig ${leg.fair_pct?.toFixed(0) ?? '–'}%`
+      + (kind === 'both' ? ` · ${model} projects ${leg.projection?.toFixed(1) ?? '–'}` : ' · the model disagrees or has no pick')
+  return {
+    key: `${kind}-${leg.id}`, kind: KIND[kind], player: leg.player, photo: leg.photo,
+    bet: leg.bet, odds: leg.odds, game: leg.game_short, why, legId: leg.id,
+    figure: kind === 'model' ? `${leg.model_pct?.toFixed(0) ?? '–'}%` : `+${leg.price_edge?.toFixed(1) ?? '–'}%`,
+  }
+}
+
+function TopPicks({ items, selected, toggle }: { items: QuickAdd[]; selected: number[]; toggle: (id: number) => void }) {
+  return <Section title="Top picks" aside={<a href="#/record" className="underline">how each kind is doing</a>}>
+    {items.length
+      ? <QuickAdds items={items} selected={selected} toggle={toggle} />
+      : <p className="text-sm text-muted">Nothing here clears the bar right now: no side the model and the price agree on, and no model X+ picks in games still to start.</p>}
+  </Section>
+}
+
+/** The simulation is fetched only when asked for: it is a show, not a pick. */
+function SimButton({ market, game }: { market: Market; game: BoardGame }) {
+  const [open, setOpen] = useState(false)
+  if (open) return <GameSim market={market} game={game} />
+  return <button type="button" onClick={() => setOpen(true)}
+    className="mt-3 min-h-10 rounded-full border border-line px-4 text-sm font-bold hover:border-line-strong">▶ Watch sim</button>
 }
 
 function Loading() {

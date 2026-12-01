@@ -14,7 +14,13 @@ const BADGE: Record<string, string> = {
 const units = (u: number | null) => (u == null ? '–' : `${u > 0 ? '+' : ''}${u.toFixed(2)}`)
 const tone = (u: number | null) => ((u ?? 0) > 0 ? 'text-good' : (u ?? 0) < 0 ? 'text-bad' : '')
 
-export function Review() {
+function Title({ embedded }: { embedded: boolean }) {
+  return embedded ? <h2 className="text-xl font-black tracking-tight">Last night</h2>
+    : <h1 className="text-3xl font-black tracking-tight">Last night</h1>
+}
+
+/** `embedded`: shown as a section of another page (Record), under that page's heading. */
+export function Review({ embedded = false }: { embedded?: boolean }) {
   const [date, setDate] = useState<string | undefined>()
   const [data, setData] = useState<ReviewData | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -48,7 +54,7 @@ export function Review() {
   ) : loading ? <p role="status" className="my-4 text-sm text-muted">Loading review for {requestedDay}.{data && ` Showing previous results for ${data.label}.`}</p> : null
 
   if (!data) return <div>
-    <h1 className="text-3xl font-black tracking-tight">Last night</h1>
+    <Title embedded={embedded} />
     {notice}
     {loading && <div aria-hidden="true" className="space-y-3">{[0, 1, 2].map((i) => <div key={i} className="h-24 animate-pulse rounded-2xl bg-raised" />)}</div>}
   </div>
@@ -57,7 +63,7 @@ export function Review() {
   const misses = data.picks.filter((p) => p.status === 'Missed').length
   return (
     <div>
-      <h1 className="text-3xl font-black tracking-tight">Last night</h1>
+      <Title embedded={embedded} />
       <p className="mt-1 text-sm text-muted">
         {data.label}: {hits} of {hits + misses} model picks hit{data.pending > 0 && `, ${data.pending} not graded yet`}.
       </p>

@@ -18,10 +18,11 @@ from threading import Lock
 import pandas as pd
 
 from ..betting import correlated, odds_math
-from ..data import job_health, nba_live, nba_moneylines, nba_players, nba_stats
-from ..data.nba_snapshot_plan import EASTERN
+from ..data import job_health, nba_live, nba_moneylines, nba_players, nba_stats, propline
+from ..data.nba_snapshot_plan import EASTERN, tip_date
 from ..models import nba_stat_model
-from ..tracking import nba_alt, nba_alt_stats, nba_paper, nba_parlay, nba_view, price_gaps
+from ..tracking import (ev_log, ev_screen, nba_alt, nba_alt_stats, nba_paper, nba_parlay, nba_view,
+                        price_gaps, signals)
 from . import suggestion_service
 
 CACHE_SECONDS = 60
@@ -98,6 +99,27 @@ def load_alt_stats() -> pd.DataFrame:
 
 def load_moneylines() -> pd.DataFrame:
     return cached(("moneylines",), nba_moneylines.load)
+
+
+def load_all_books() -> pd.DataFrame:
+    """Every book's archived main lines (the +EV screen's input)."""
+    return cached(("propline_all",), lambda: propline.load_snapshots(books=None))
+
+
+def load_ev_log() -> pd.DataFrame:
+    return cached(("ev_log",), ev_log.load)
+
+
+def price_flags(date: str) -> pd.DataFrame:
+    """The +EV screen on the latest prices of `date`'s games that have not started."""
+    def build() -> pd.DataFrame:
+        lines = ev_screen.latest(load_all_books(), now=now())
+        if not lines.empty:
+            lines = lines[[tip_date(row) == date for row in lines[["commence_time"]].to_dict("records")]]
+        found = ev_screen.screen(lines)
+        fetched = lines.groupby("event_id")["fetched_at"].max() if not lines.empty else pd.Series(dtype=object)
+        return found.assign(fetched_at=found["event_id"].map(fetched)) if not found.empty else found
+    return cached(("price_flags", date), build)
 
 
 def load_games() -> pd.DataFrame:
@@ -255,7 +277,8 @@ def candidates(date: str | None, book: str | None, model: str | None) -> tuple[p
     table, chosen = candidate_rows(date, book, model)
     table = suggestion_service.enrich(table, {k: chosen[k] for k in ("date", "book", "model")},
                                       load_ledger(), load_alt(), load_games(), dt.datetime.now(dt.timezone.utc))
-    return table, chosen
+    # Model / Price / Both: the price screen's flag for this very side at this book, if any
+    return signals.tag(table, price_flags(chosen["date"]), chosen["book"]), chosen
 
 
 def _leg(index: int, row: pd.Series, averages: dict, teams: dict[int, str], date: str) -> dict:
@@ -275,6 +298,9 @@ def _leg(index: int, row: pd.Series, averages: dict, teams: dict[int, str], date
         "projection_model": model_short(row.get("projection_model", "")),
         # the chosen model's own tracked pick on this prop: the bets its published record counts
         "pick": bool(row.get("model_pick", False)),
+        # how the leg is suggested: "both" (model and price agree), "price", "model" or None
+        "signal": row.get("signal") if isinstance(row.get("signal"), str) else None,
+        "price_edge": _num(row.get("price_edge"), 1), "fair_pct": _num(row.get("fair_pct"), 1),
         "average": None if pair is None else {"season": _num(pair[0], 1),
                                               "last10": _num(pair[1], 1)},
     }
@@ -334,7 +360,24 @@ def board(date: str | None = None, book: str | None = None, model: str | None = 
         "steady": steady_for(chosen["date"], table),
         "styles": list(nba_parlay.STYLES), "default_style": nba_parlay.DEFAULT_STYLE,
         "x_plus_record": x_plus_record(chosen["model"], table),
+        "signal_record": signal_record(chosen["model"], chosen["book"]),
     }
+
+
+def signal_record_for(book: str) -> dict:
+    """The signal record for the model the board recommends on `book` (FanDuel by default)."""
+    if book not in BOOK_NAMES:
+        raise NotFound(f"unknown book: {book[:20]}")
+    _, book, model, _ = _choose(None, book, None)
+    return signal_record(model, book)
+
+
+def signal_record(model: str, book: str) -> dict:
+    """Model, Price and Both picks graded over the same days at `book`."""
+    def build() -> dict:
+        out = signals.records(load_ledger(), load_ev_log(), model, book)
+        return out | {"model_name": model_short(model)}
+    return cached(("signal_record", model, book), build, 600)
 
 
 def x_plus_record(model: str, table: pd.DataFrame) -> dict[str, dict]:

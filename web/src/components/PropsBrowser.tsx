@@ -49,7 +49,10 @@ export function PropsBrowser({ legs, selected, toggle, kalshi, expanded = false,
   </section>
 }
 
-/** The corner mark on a price button the model picked. */
+/** The share over the other books' no-vig price, e.g. "4.2% over fair". */
+const edgeText = (leg: Leg) => (leg.price_edge != null ? `${leg.price_edge.toFixed(1)}% over fair` : '')
+
+/** The corner mark on a starred price button. */
 export function PickStar({ on = false }: { on?: boolean }) {
   return <span aria-hidden className={`absolute -right-1 -top-1.5 grid size-4 place-items-center rounded-full text-[9px] font-black ${on ? 'bg-text text-ink' : 'bg-good text-ink'}`}>★</span>
 }
@@ -92,9 +95,10 @@ export function PropRow({ row, slip, toggle, kalshi, compact = false, inGame = f
     const name = kalshi ? word : leg.side.endsWith('+') ? 'At least' : word
     const top = kalshi ? `${word} ${stepText(step)}` : plus ? stepText(step) : `${no ? 'U' : 'O'} ${leg.line}`
     const price = kalshi ? `${Math.round(100 / (leg.odds > 0 ? leg.odds / 100 + 1 : 100 / -leg.odds + 1))}¢` : american(leg.odds)
-    return <button type="button" aria-pressed={on} aria-label={`${name} ${row.player} ${stepText(step)} ${label}${leg.pick ? ', model pick' : ''}`} onClick={() => toggle(leg.id)} disabled={locked && !on}
+    return <button type="button" aria-pressed={on} aria-label={`${name} ${row.player} ${stepText(step)} ${label}${leg.pick ? (leg.signal === 'both' ? ', model and price pick' : ', model pick') : leg.signal === 'price' ? ', price over fair' : ''}`} onClick={() => toggle(leg.id)} disabled={locked && !on}
       className={`relative flex h-12 disabled:cursor-not-allowed disabled:opacity-40 w-[4.25rem] shrink-0 sm:w-[5.25rem] flex-col items-center justify-center rounded-lg border leading-tight transition-colors ${on ? 'border-button bg-button text-button-text' : leg.pick ? 'border-good bg-raised-2 hover:border-good' : 'border-line bg-raised-2 hover:border-line-strong'}`}>
       {leg.pick && <PickStar on={on} />}
+      {!leg.pick && leg.signal === 'price' && <span aria-hidden className={`absolute -top-1.5 right-0.5 rounded px-0.5 text-[9px] font-black leading-tight ${on ? 'bg-raised text-accent' : 'bg-accent/15 text-accent'}`}>+EV</span>}
       <span className={`text-[11px] font-semibold ${on ? '' : 'text-muted'}`}>{top}</span>
       <span className={`text-sm font-black tabular-nums ${on ? '' : 'text-accent'}`}>{price}</span>
     </button>
@@ -104,6 +108,8 @@ export function PropRow({ row, slip, toggle, kalshi, compact = false, inGame = f
   const pickText = picked && (kalshi ? `${picked === step.no ? 'No' : 'Yes'} ${stepText(step)}`
     : picked.side.endsWith('+') ? stepText(step) : `${picked.side} ${picked.line}`)
   const projection = step.yes.projection ?? step.no?.projection
+  // a side only the price screen likes: worth a look, not starred
+  const priced = [step.yes, step.no].find((l): l is Leg => !!l && l.signal === 'price' && !l.side.endsWith('+'))
 
   const average = row.average && (row.average.season != null || row.average.last10 != null) ? row.average : null
 
@@ -113,7 +119,9 @@ export function PropRow({ row, slip, toggle, kalshi, compact = false, inGame = f
       {!compact && <div className="hidden sm:block"><Photo src={row.photo} size={36} /></div>}
       <div className="min-w-0 flex-1">
         <div className="line-clamp-2 text-sm font-bold leading-tight">{compact ? label : row.player}</div>
-        {pickText && <div className="mt-0.5 text-xs font-bold text-good">★ {pickModel} pick: {pickText}</div>}
+        {pickText && <div className="mt-0.5 text-xs font-bold text-good">★ {picked?.signal === 'both'
+          ? <>{pickModel} + price: {pickText} · {edgeText(picked)}</> : <>{pickModel} pick: {pickText}</>}</div>}
+        {!pickText && priced && <div className="mt-0.5 text-xs font-bold text-accent">+EV price: {priced.side} {priced.line} · {edgeText(priced)}</div>}
         <div className="mt-0.5 text-xs leading-snug tabular-nums text-muted">
           {[!compact && (inGame ? team : row.game_short),
             average && <>avg <b className="text-text">{average.season?.toFixed(1) ?? '–'}</b> · L10 <b className="text-text">{average.last10?.toFixed(1) ?? '–'}</b></>,

@@ -154,9 +154,10 @@ export function GameProps({ game, legs, selected, toggle, kalshi, onBack, xPlusR
     {children}
     <p className="mt-2 text-xs text-muted">
       {gamePicks
-        ? <><b className="text-good">★ {gamePicks} model pick{gamePicks === 1 ? '' : 's'}</b> in this game, marked on their prices.</>
-        : 'The model made no picks in this game: it rates these prices about right.'}
-      {' '}Picks are paper bets the <a href="#/record" className="underline">record</a> tracks, not advice.
+        ? <><b className="text-good">★ {gamePicks} pick{gamePicks === 1 ? '' : 's'}</b> in this game.</>
+        : 'No starred picks in this game.'}
+      {' '}On Over / Under, ★ means the model and the price agree and +EV means only the price beats the other books;
+      on X+, ★ is the model’s pick. All are paper bets the <a href="#/record" className="underline">record</a> tracks, not advice.
     </p>
 
     <div className="mt-3 space-y-2">
@@ -167,13 +168,13 @@ export function GameProps({ game, legs, selected, toggle, kalshi, onBack, xPlusR
           options={[{ id: 'ladder', label: `${label} X+` + picksText(pickCount(rungLegs)) },
             { id: 'lines', label: 'Over / Under' + picksText(pickCount(lineLegs)) }]} />}
         {gamePicks > 0 && <label className="flex min-h-10 cursor-pointer items-center gap-2 text-xs text-muted">
-          <input type="checkbox" checked={picksOnly} onChange={(e) => setPicksOnly(e.target.checked)} className="size-4 accent-accent" />Model picks only
+          <input type="checkbox" checked={picksOnly} onChange={(e) => setPicksOnly(e.target.checked)} className="size-4 accent-accent" />Starred only
         </label>}
       </div>
     </div>
 
     {empty ? <div className="mt-3">{picksOnly
-      ? <Empty title={`No model picks in ${shown === 'lines' ? label : `${label} X+`}`} hint="Untick “Model picks only” or try another tab." />
+      ? <Empty title={`No starred picks in ${shown === 'lines' ? label : `${label} X+`}`} hint="Untick “Starred only” or try another tab." />
       : <Empty title="No props for this game yet" hint="Lines appear after the next snapshot." />}</div>
       : <>{shown === 'ladder' && <p className="mt-3 text-xs text-muted">
         The % under each price is the model’s chance of reaching it; ★ marks its picks.

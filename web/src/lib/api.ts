@@ -39,6 +39,13 @@ export type Leg = {
   projection_model?: string
   /** the chosen model's own tracked pick: the bets its published record counts */
   pick?: boolean
+  /** the model's own pick, kept when `pick` is turned into "starred" for display */
+  model_pick?: boolean
+  /** how the leg is suggested: model and price agree, price only, model only */
+  signal?: 'both' | 'price' | 'model' | null
+  /** % the book pays over the other books' no-vig price, when the price screen flagged it */
+  price_edge?: number | null
+  fair_pct?: number | null
   average: { season: number | null; last10: number | null } | null
 }
 
@@ -122,6 +129,13 @@ export type Board = {
   default_style: string
   /** each stat's settled X+ picks on FanDuel's rungs, by the model whose X+ legs are shown */
   x_plus_record?: Record<string, XPlusRecord>
+  /** Model, Price and Both picks graded over the same days */
+  signal_record?: SignalRecord
+}
+export type SignalGroup = { wins: number; losses: number; units: number; roi_pct: number | null; pending: number }
+export type SignalRecord = {
+  since: string | null; model_name: string
+  both: SignalGroup | null; price: SignalGroup | null; model: SignalGroup | null
 }
 export type XPlusRecord = { model: string; wins: number; losses: number; units: number; roi_pct: number }
 
@@ -566,6 +580,7 @@ export const api = {
   game: (id: string) => get<GameDetail>(`/api/live/${encodeURIComponent(id)}`),
   track: (market: Market, legs: number[]) => send<Tracked>('/api/live/track', { ...market, legs }),
   record: () => get<RecordData>('/api/record'),
+  signals: () => get<SignalRecord>('/api/signals'),
   review: (date?: string) => get<Review>('/api/review', { date }),
   gradeSlip: (date: string, legs: SlipLegQuery[]) => send<GradedSlip>('/api/review/slip', { date, legs }),
   players: () => get<PlayerOption[]>('/api/players'),

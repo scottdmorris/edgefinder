@@ -6,10 +6,8 @@ import { usePoll } from './lib/poll'
 
 const Live = lazy(() => import('./screens/Live').then((module) => ({ default: module.Live })))
 const Parlay = lazy(() => import('./screens/Parlay').then((module) => ({ default: module.Parlay })))
-const Picks = lazy(() => import('./screens/Picks').then((module) => ({ default: module.Picks })))
 const Players = lazy(() => import('./screens/Players').then((module) => ({ default: module.Players })))
 const Record = lazy(() => import('./screens/Record').then((module) => ({ default: module.Record })))
-const Review = lazy(() => import('./screens/Review').then((module) => ({ default: module.Review })))
 
 // Keep failures local to the screen. Reload only when requested, including after a deploy
 // removes an old chunk; automatically reloading could trap users in a reload loop.
@@ -37,20 +35,21 @@ class ScreenBoundary extends Component<{ children: ReactNode }, { failed: boolea
 }
 
 // Screens are switched by the address (#/parlay, #/live…) so the back button and links work.
+// Three tabs; a player or team page opens from a tap on a name (#/players?id=…), not a tab.
 const SCREENS = [
-  { id: 'parlay', label: 'Parlay' },
-  { id: 'live', label: 'Live' },
-  { id: 'review', label: 'Last night' },
-  { id: 'players', label: 'Players' },
-  { id: 'picks', label: 'Picks' },
-  { id: 'record', label: 'Record' },
+  { id: 'parlay', label: 'Parlay', tab: true },
+  { id: 'live', label: 'Live', tab: true },
+  { id: 'record', label: 'Record', tab: true },
+  { id: 'players', label: 'Players', tab: false },
 ] as const
 type ScreenId = (typeof SCREENS)[number]['id']
 const LIVE_CHECK_MS = 60_000
+// old links: last night's results now open Record, the picks list Parlay
+const MOVED: Record<string, ScreenId> = { review: 'record', picks: 'parlay' }
 
 function current(): ScreenId {
   const id = window.location.hash.replace('#/', '').split('?')[0]
-  return (SCREENS.find((s) => s.id === id)?.id ?? 'parlay') as ScreenId
+  return (SCREENS.find((s) => s.id === id)?.id ?? MOVED[id] ?? 'parlay') as ScreenId
 }
 
 export default function App() {
@@ -97,7 +96,7 @@ export default function App() {
 
       <nav className="no-scrollbar -mx-4 mt-4 mb-6 overflow-x-auto px-4 sm:mx-0 sm:px-0" aria-label="Sections">
         <div className="inline-flex gap-1 rounded-full border border-line bg-raised p-1">
-          {SCREENS.map((s) => (
+          {SCREENS.filter((s) => s.tab).map((s) => (
             <a key={s.id} href={`#/${s.id}`} aria-current={screen === s.id ? 'page' : undefined}
               className={`whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-bold transition-colors sm:px-4 ${
                 screen === s.id ? 'bg-button text-button-text' : 'text-muted hover:text-text'}`}>
@@ -112,9 +111,7 @@ export default function App() {
           <Suspense fallback={<p role="status" className="py-8 text-muted">Loading {SCREENS.find((s) => s.id === screen)?.label}…</p>}>
             {screen === 'parlay' && <Parlay />}
             {screen === 'live' && <Live />}
-            {screen === 'review' && <Review />}
             {screen === 'players' && <Players />}
-            {screen === 'picks' && <Picks />}
             {screen === 'record' && <Record />}
           </Suspense>
         </ScreenBoundary>

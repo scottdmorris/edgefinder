@@ -196,6 +196,12 @@ def our_record() -> dict:
     return record.record()
 
 
+@app.get("/api/signals")
+def signal_record(book: str = "fanduel") -> dict:
+    """Model, Price and Both picks graded over the same days, for the recommended model."""
+    return _guard(lambda: service.signal_record_for(book))
+
+
 @app.get("/api/picks")
 def model_picks(date: str | None = None) -> dict:
     return _guard(lambda: picks.picks(date))

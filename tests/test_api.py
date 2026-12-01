@@ -621,3 +621,10 @@ def test_the_board_carries_each_stats_settled_x_plus_record(client, monkeypatch)
     if len(bettable):
         assert record["points"]["wins"] == len(bettable) and record["points"]["units"] > 0
     assert set(record) <= {"points"}
+
+
+def test_the_signal_record_answers_for_the_recommended_model_and_rejects_unknown_books(client):
+    body = client.get("/api/signals").json()
+    assert set(body) == {"since", "model", "price", "both", "model_name"}
+    assert body["since"] is None                       # no price flags logged in the test ledger
+    assert client.get("/api/signals", params={"book": "nowhere"}).status_code == 404

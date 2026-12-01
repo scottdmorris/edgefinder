@@ -1,10 +1,12 @@
-// Our record: every FanDuel pick as it was locked, how it turned out, and proof nothing was
-// changed afterwards. It refuses to call a winner until there are enough graded lines to mean it.
+// Our record: last night first, then whether the ★ picks win (model, price, both), each model's
+// record and every pick as locked. Trials, audit trail and breakdowns sit under Details.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api, type ModelRecord, type RecordData } from '../lib/api'
 import { american } from '../lib/ladder'
 import { MissReport } from '../components/MissReport'
+import { SignalRecord } from '../components/SignalRecord'
 import { SpreadTrial } from '../components/SpreadTrial'
+import { Review } from './Review'
 import { Empty, Pills, Section, StatStrip } from '../components/ui'
 
 const SERIES = ['#eff3f4', '#8b98a5', '#f5b83d', '#00ba7c', '#1d9bf0']
@@ -30,14 +32,20 @@ export function Record() {
     <div>
       <h1 className="text-3xl font-black tracking-tight">Our record</h1>
       <p className="mt-1 max-w-2xl text-sm text-muted">
-        Every pick is written down before the game and graded after it. Only the result is filled in later.
+        Every pick is written down before the game and graded after it, at a paper unit. A winning record alone does not establish an edge.
       </p>
-      <p className="mt-2 text-sm text-muted">Paper results at recorded prices, before trading fees. Each model is scored separately; picks can overlap.</p>
-      <p className="mt-1 text-xs text-muted">{data.days.length ? `Game days: ${data.days.map((day) => day.day).sort()[0]} through ${data.days.map((day) => day.day).sort().at(-1)}.` : 'No game-day history yet.'} Sample size is shown for each model; a winning record alone does not establish an edge.</p>
       {data.chain.pending_commit && <p role="status" className="mt-3 font-bold text-warn">A prepared ledger write is waiting for recovery. The next recording job will finish it.</p>}
       {data.chain.started && (!data.chain.intact || !data.chain.clean) && <p role="alert" className="mt-3 font-bold text-bad">The record does not match its log. Do not trust these results.</p>}
       {integrity.after_tip > 0 && <p role="alert" className="mt-3 text-sm text-warn">{integrity.after_tip} picks were recorded after tip-off. Review the audit trail before interpreting these results.</p>}
       {data.models.length === 0 && <p className="mt-4 text-sm text-muted">No FanDuel lines recorded. Other sources are shown separately below.</p>}
+      <div className="mt-8"><Review embedded /></div>
+      <SignalRecord />
+      <Models models={data.models} />
+      <Profit running={data.running} models={data.models} />
+      <Log log={data.log} models={data.models} />
+      <details className="mt-8 rounded-2xl border border-line p-4">
+        <summary className="min-h-9 cursor-pointer font-bold">Details: trials, audit trail and breakdowns</summary>
+      <p className="mt-2 text-xs text-muted">{data.days.length ? `Game days: ${data.days.map((day) => day.day).sort()[0]} through ${data.days.map((day) => day.day).sort().at(-1)}.` : 'No game-day history yet.'} Paper results at recorded prices, before trading fees. Each model is scored separately; picks can overlap.</p>
       {data.suggestions && <Section title="Suggested slips and the trials" aside="prospective paper record">
         {[['Suggestions offered', data.suggestions.offered], ['Frozen higher-hit trial', data.suggestions.experiment],
           ...(data.suggestions.long_shot ? [[`Long shot trial · ${data.suggestions.long_shot_protocol?.id ?? 'Kalshi'}`, data.suggestions.long_shot]] : []),
@@ -53,13 +61,10 @@ export function Record() {
           {data.suggestions.long_shot && ' Long shot trial: the first qualifying 8–10-leg Kalshi slip each day, Context v2, at most two players a game. On last season’s markets slips like this lost money at real prices, so this records whether that holds, not an edge.'}</p>
       </Section>}
       {data.spread_trial && <SpreadTrial trial={data.spread_trial} />}
-      <Models models={data.models} />
       {data.miss_report && <MissReport rows={data.miss_report} />}
-      <Profit running={data.running} models={data.models} />
       <ByBook data={data} />
-      <details className="mt-8 rounded-2xl border border-line p-4">
-        <summary className="cursor-pointer font-bold">Recording integrity and audit trail</summary>
-      <div className="mt-5">
+      <Section title="Recording integrity and audit trail">
+      <div>
         <StatStrip items={[
           { value: integrity.picks, label: 'FanDuel picks locked' },
           { value: integrity.graded, label: 'graded so far' },
@@ -75,10 +80,10 @@ export function Record() {
       </div>
 
       <Chain chain={data.chain} />
-      </details>
+      </Section>
       <Clv data={data} />
       <Days days={data.days} models={data.models} />
-      <Log log={data.log} models={data.models} />
+      </details>
     </div>
   )
 }
