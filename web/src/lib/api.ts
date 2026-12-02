@@ -65,18 +65,6 @@ export type Gap = {
 }
 
 // A leg the player has reached in nearly all of his recent games, with what it costs.
-export type EvLine = {
-  player: string; photo: string | null; game_short: string; stat: string; bet: string
-  book: string; book_name: string; odds: number; fair_odds: number; fair_pct: number
-  edge_pct: number; books: number; fetched_at: string | null
-}
-
-export type EvLines = {
-  date: string; min_edge_pct: number; min_books: number; flagged: number; books: number
-  lines: EvLine[]
-  record: { logged: number; graded: number; record: string; units: number; roi_pct: number
-    clv_novig_n: number; avg_clv_novig_pct: number | null }
-}
 
 export type Steady = {
   leg_id: number
@@ -140,15 +128,9 @@ export type SignalRecord = {
 export type XPlusRecord = { model: string; wins: number; losses: number; units: number; roi_pct: number }
 
 export type Idea = { legs: number[]; chance_pct: number; pays: number; ev_pct: number;
-  tracked_id?: string | null; break_even_pct?: number; price_basis?: string }
-
-export type SlipMatches = { matches: { player: string; text: string; candidate_ids: number[]; status: string }[]; note: string }
-export type SlipReviewResult = {
-  chance_pct: number; ev_pct: number; notes: string[]
-  legs: { id: number; player: string; bet: string; projection: number | null; chance_pct: number; ev_pct: number; assessment: string; reason: string; without_chance_pct: number | null }[]
-  additions: { id: number; player: string; bet: string; ev_pct: number; with_chance_pct: number }[]
-}
-
+  tracked_id?: string | null; break_even_pct?: number; price_basis?: string
+  /** built from the starred legs only (the board's ★), not the whole slate */
+  from_stars?: boolean }
 
 export type SlipPrice = {
   legs: number
@@ -303,7 +285,8 @@ export type RecordData = {
   miss_report?: MissReportRow[]
   spread_trial?: SpreadTrialData
   suggestions?: { offered: SuggestionFacts; experiment: SuggestionFacts; long_shot?: SuggestionFacts;
-    long_shot_previous?: SuggestionFacts | null; long_shot_protocol?: { id: string };
+    long_shot_previous?: SuggestionFacts | null; long_shot_protocol?: { id: string }
+    long_shot_previous_protocol?: { id: string } | null;
     protocol: { id: string; review_after_slips: number; review_after_game_days: number } }
   empty: boolean
   integrity: { picks: number; graded: number; after_tip: number; first_lock: string | null; last_lock: string | null }
@@ -445,25 +428,6 @@ export type PlayerProfile = {
   games: PlayerGame[]
 }
 
-export type Picks = {
-  date: string
-  days: { date: string; label: string }[]
-  models: { id: string; short: string; name: string }[]
-  liked: { player: string; player_id: number; photo: string; bet: string; game_short: string; odds: number; projects: number; ev_pct: number; agree: number }[]
-  lines: {
-    player: string
-    player_id: number | null
-    photo: string | null
-    game_short: string
-    line: number
-    gap: number
-    market_pct: number
-    over: number
-    under: number
-    models: { id: string; proj: number | null; pct: number | null; pick: string }[]
-  }[]
-}
-
 // ---- last night ------------------------------------------------------------------------------------
 
 export type ReviewPick = {
@@ -546,11 +510,6 @@ export type SimWatch = { events: SimEvent[]; periods: number
   roster: { id: number; name: string; team: string; starter: boolean; photo: string }[] }
 
 /** Lines a player has cleared in every game this season, and how the last finished day's did. */
-export type PerfectProp = { leg_id: number; player: string; player_id: number; game: string; event_id: string
-  stat: string; bet: string; side: string; line: number; odds: number; games: number; book: string
-  low: number; photo: string; started?: boolean; actual?: number | null; hit?: boolean | null }
-export type PerfectProps = { date: string; book: string; props: PerfectProp[]
-  recap: { date: string; hit: number; total: number; props: PerfectProp[] } | null }
 
 async function get<T>(path: string, params: Record<string, string | undefined> = {}): Promise<T> {
   const query = new URLSearchParams()
@@ -561,15 +520,6 @@ async function get<T>(path: string, params: Record<string, string | undefined> =
 }
 
 export const api = {
-  readSlip: async (files: File[]) => {
-    const form = new FormData()
-    files.forEach((file) => form.append('images', file))
-    const response = await fetch('/api/slip/read', { method: 'POST', body: form })
-    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail ?? 'Could not read images')
-    return response.json() as Promise<{ images: { text: string; low_confidence: boolean; lines: number }[] }>
-  },
-  matchSlip: (market: Market, text: string) => send<SlipMatches>('/api/slip/match', { ...market, text }),
-  reviewSlip: (market: Market, legs: number[], confirmed: boolean) => send<SlipReviewResult>('/api/slip/review', { ...market, legs, confirmed }),
   health: () => get<Health>('/api/health'),
   board: (market: Market) => get<Board>('/api/board', market),
   ideas: (market: Market, style: string, game?: string) =>
@@ -589,9 +539,6 @@ export const api = {
     get<PropHistory>(`/api/players/${id}/prop-history`, { date, stat, line: String(line) }),
   teams: () => get<TeamOption[]>('/api/teams'),
   team: (code: string) => get<TeamProfile>(`/api/teams/${encodeURIComponent(code)}`),
-  picks: (date?: string) => get<Picks>('/api/picks', { date }),
   simulate: (market: Market, game: string) => get<Simulation>('/api/simulate', { ...market, game }),
   gameBreakdown: (market: Market, game: string) => get<GameBreakdownData>('/api/game-breakdown', { ...market, game }),
-  perfect: (market: Market) => get<PerfectProps>('/api/perfect', market),
-  ev: (date?: string) => get<EvLines>('/api/ev', { date }),
 }

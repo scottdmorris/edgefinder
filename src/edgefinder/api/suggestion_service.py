@@ -72,6 +72,10 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
     own_by_player = _snapshots_by_player(own)
     other_by_player = _snapshots_by_player(other)
     history = _group_lookup(games, "player_id")
+
+    @cache
+    def prior(player_id: int) -> quote_evidence.History:
+        return quote_evidence.History(history(player_id), player_id, chosen["date"])
     main_quotes = _recorded_quotes(ledger, chosen)
     alt_quotes = _recorded_quotes(alt, chosen, alternate=True)
     now_stamp = pd.Timestamp(now)
@@ -118,7 +122,8 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
                     out.at[index, "Odds"] = float(latest[field])
                     out.at[index, "Leg EV %"] = (probability * american_to_decimal(latest[field]) - 1) * 100
                     stamp = latest.fetched_at
-        quality = quote_evidence.assess(row.to_dict() | {"date": chosen["date"]}, history(player_id), stamp, now)
+        quality = quote_evidence.assess(row.to_dict() | {"date": chosen["date"]}, history(player_id), stamp, now,
+                                        prior(player_id))
         if incomplete_price:
             quality["warnings"].append("Two-sided market price unavailable")
             quality["eligible"] = False

@@ -8,26 +8,46 @@ serves the app itself at "/", so one address works on a PC or a phone.
 """
 
 import datetime as dt
+from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Thread
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from starlette.concurrency import run_in_threadpool
-from starlette.datastructures import UploadFile
 
 from ..data import nba_live
-from . import ev, live, picks, players, record, review, service, showcase, slip_review, teams
+from . import ev, live, players, record, review, service, showcase, teams
 
 WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
 MAX_LEGS = 12
 MAX_STAKE = 100_000
-MAX_IMAGES_BYTES = 20 * 1024 * 1024
-MAX_UPLOAD_BYTES = MAX_IMAGES_BYTES + 64 * 1024      # room for the form's part headers
 
-app = FastAPI(title="Ball Knowledge", docs_url="/api/docs", openapi_url="/api/openapi.json")
+def warm_up() -> None:
+    """Build the opening board and the record in the background as the server starts, so the
+    first visitor doesn't wait for them."""
+    def build() -> None:
+        for step in (service.board, record.record):
+            try:
+                step()
+            except Exception:                     # a missing ledger is the page's to report
+                service.log.exception("warm-up of %s failed", step.__name__)
+    Thread(target=build, daemon=True).start()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    warm_up()
+    yield
+
+
+app = FastAPI(title="Ball Knowledge", docs_url="/api/docs", openapi_url="/api/openapi.json",
+              lifespan=lifespan)
+# the board is ~2 MB of JSON; compressed it is a small fraction of that over a phone connection
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
 
 class SlipRequest(BaseModel):
@@ -80,63 +100,10 @@ def game_breakdown(game: Annotated[str, Query(max_length=120)], date: str | None
     return _guard(lambda: showcase.breakdown(date, book, model, game))
 
 
-@app.get("/api/perfect")
-def perfect_props(date: str | None = None, book: str | None = None, model: str | None = None) -> dict:
-    return _guard(lambda: showcase.perfect(date, book, model))
-
-
 @app.post("/api/slip")
 def slip(request: SlipRequest) -> dict:
     return _guard(lambda: service.price_slip(request.date, request.book, request.model,
                                              request.legs, request.stake))
-
-
-def _review(call):
-    try:
-        return _guard(call)
-    except slip_review.ReviewError as error:
-        raise HTTPException(status_code=error.status, detail=str(error)) from None
-
-
-def _upload_size_error(content_length: str | None) -> HTTPException | None:
-    """Refuse an upload by its declared size before any of it is received: parsing the form
-    writes every file to disk first, so the per-image limits alone come too late."""
-    if content_length is None or not content_length.isdigit():
-        return HTTPException(411, "Send the images as a normal file upload.")
-    if int(content_length) > MAX_UPLOAD_BYTES:
-        return HTTPException(413, "Images must total no more than 20 MB.")
-    return None
-
-
-@app.post("/api/slip/read")
-async def read_slip_images(request: Request) -> dict:
-    refused = _upload_size_error(request.headers.get("content-length"))
-    if refused:
-        raise refused
-    async with request.form(max_files=5, max_fields=0) as form:
-        files = [value for _, value in form.multi_items() if isinstance(value, UploadFile)]
-        if not 1 <= len(files) <= 5:
-            raise HTTPException(422, "Choose between one and five images.")
-        if sum(file.size or 0 for file in files) > MAX_IMAGES_BYTES:
-            raise HTTPException(413, "Images must total no more than 20 MB.")
-        outputs = []
-        for file in files:
-            if (file.size or 0) > slip_review.MAX_FILE_BYTES:
-                raise HTTPException(413, "Each image must be no larger than 8 MB.")
-            data = await file.read(slip_review.MAX_FILE_BYTES + 1)
-            outputs.append(await run_in_threadpool(
-                lambda data=data: _review(lambda: slip_review.read_image(data))))
-        return {"images": outputs}
-
-
-@app.post("/api/slip/match")
-def match_slip(request: slip_review.MatchRequest) -> dict:
-    return _review(lambda: slip_review.match_text(request.text, slip_review._table(request)))
-
-
-@app.post("/api/slip/review")
-def review_slip(request: slip_review.ReviewRequest) -> dict:
-    return _review(lambda: slip_review.review(request))
 
 
 class TrackRequest(BaseModel):
@@ -202,11 +169,6 @@ def signal_record(book: str = "fanduel") -> dict:
     return _guard(lambda: service.signal_record_for(book))
 
 
-@app.get("/api/picks")
-def model_picks(date: str | None = None) -> dict:
-    return _guard(lambda: picks.picks(date))
-
-
 @app.get("/api/ev")
 def ev_lines(date: str | None = None) -> dict:
     """Lines one book prices better than the other books' fair consensus (paper experiment)."""
@@ -251,8 +213,18 @@ def web_file(root: Path, path: str) -> Path | None:
     return target if target.is_file() and base in target.parents else None
 
 
+class ImmutableAssets(StaticFiles):
+    """The build's files are named by their content hash, so a browser may keep them for a year:
+    a new build gives new names, and index.html (never cached) points at them."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 if WEB_DIST.exists():
-    app.mount("/assets", StaticFiles(directory=WEB_DIST / "assets"), name="assets")
+    app.mount("/assets", ImmutableAssets(directory=WEB_DIST / "assets"), name="assets")
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str) -> FileResponse:

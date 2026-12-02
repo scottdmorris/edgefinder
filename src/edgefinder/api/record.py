@@ -12,6 +12,8 @@ from ..tracking import gap_log, ledger_commit, miss_report, nba_alt, nba_paper, 
 from . import service
 from ..tracking import spread_trial, suggested_record
 
+CHAIN_SECONDS = 600     # also re-checked whenever the ledger, its chain or the digests change
+
 DIGESTS = Path(__file__).resolve().parents[3] / "record" / "DIGESTS.md"
 LOG_ROWS = 400                # most recent picks sent to the page; the full ledger is in the repo
 BOOKS = (("fanduel", "FanDuel"), ("draftkings", "DraftKings"), ("kalshi", "Kalshi"))
@@ -26,9 +28,22 @@ def _plain(text: str) -> str:
     return text.replace("**", "")
 
 
+def _stamp(path) -> int | None:
+    try:
+        return Path(path).stat().st_mtime_ns
+    except OSError:
+        return None
+
+
 def chain() -> dict:
-    """Is the record tamper-evident and unchanged right now?"""
+    """Is the record tamper-evident and unchanged right now? Checking takes seconds, so the answer
+    is kept until the ledger, its chain or the published digests change on disk."""
     path = pick_chain.chain_path_for(nba_paper.LEDGER_PATH)
+    key = ("chain", _stamp(nba_paper.LEDGER_PATH), _stamp(path), _stamp(DIGESTS))
+    return service.cached(key, lambda: _check_chain(path), CHAIN_SECONDS)
+
+
+def _check_chain(path) -> dict:
     with safe_write.locked(nba_paper.LEDGER_PATH):
         if ledger_commit.pending(nba_paper.LEDGER_PATH):
             return {"started": False, "pending_commit": True}
@@ -156,4 +171,4 @@ def record() -> dict:
             "running": _running(locked), "days": _days(locked), "log": _log(locked),
             "built_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         }
-    return service.cached(("record",), build, 120)
+    return service.cached(("record",), build, 120, stale_ok=True)

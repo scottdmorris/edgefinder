@@ -31,7 +31,7 @@ from edgefinder.api.app import app  # noqa: E402
 from edgefinder.data import nba_injuries, nba_stats  # noqa: E402
 from edgefinder.tracking import suggested_record  # noqa: E402
 
-ROUTES = ("/api/health", "/api/days", "/api/board", "/api/picks", "/api/record",
+ROUTES = ("/api/health", "/api/days", "/api/board", "/api/record",
           "/api/players", "/api/teams", "/api/teams/BOS")
 
 
@@ -103,9 +103,9 @@ def main() -> None:
         if args.profile:
             # Warm the route, then profile its handler directly: cProfile around
             # TestClient would miss the work performed in its worker thread.
-            from edgefinder.api import picks, players, record, teams
+            from edgefinder.api import players, record, teams
             handlers = {"/api/health": service.health, "/api/days": service.days,
-                        "/api/board": service.board, "/api/picks": picks.picks,
+                        "/api/board": service.board,
                         "/api/record": record.record, "/api/players": players.players,
                         "/api/teams": teams.options,
                         "/api/teams/BOS": lambda: teams.profile("BOS")}

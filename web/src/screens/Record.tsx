@@ -49,7 +49,7 @@ export function Record() {
       {data.suggestions && <Section title="Suggested slips and the trials" aside="prospective paper record">
         {[['Suggestions offered', data.suggestions.offered], ['Frozen higher-hit trial', data.suggestions.experiment],
           ...(data.suggestions.long_shot ? [[`Long shot trial · ${data.suggestions.long_shot_protocol?.id ?? 'Kalshi'}`, data.suggestions.long_shot]] : []),
-          ...(data.suggestions.long_shot_previous ? [['Long shot trial · long-shot-v1 (closed to new offers)', data.suggestions.long_shot_previous]] : [])].map(([label, item]) => {
+          ...(data.suggestions.long_shot_previous ? [[`Long shot trial · ${data.suggestions.long_shot_previous_protocol?.id ?? 'previous'} (closed to new offers)`, data.suggestions.long_shot_previous]] : [])].map(([label, item]) => {
           const facts = item as NonNullable<RecordData['suggestions']>['offered']
           return <div key={String(label)} className="mt-2 rounded-2xl border border-line p-4">
             <h3 className="font-bold">{String(label)}</h3>

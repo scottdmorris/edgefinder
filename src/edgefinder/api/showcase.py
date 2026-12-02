@@ -8,7 +8,7 @@ import pandas as pd
 
 from ..data import nba_game_lines
 from ..models import nba_stat_model
-from ..tracking import game_sim, nba_parlay, perfect_props, possession_sim
+from ..tracking import game_sim, nba_parlay, possession_sim
 from . import service
 
 TEAM_GAMES = 15          # recent games behind a team's usual scoring
@@ -234,48 +234,3 @@ def simulation(date: str | None, book: str | None, model: str | None, game: str)
             return {**base, **game_sim.simulate(inputs.players, away, home, inputs.rest, seed=seed), "watch": None}
         return {**base, **played}
     return service.cached(("simulation", chosen["date"], chosen["book"], chosen["model"], game), run, 300)
-
-
-def _every_book(date: str, first: str | None = None, table: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Every price source's legs on a day, each with its book: one book's main lines are rarely
-    cleared every game, while the ladders (Kalshi, FanDuel's X+) reach the easy numbers."""
-    try:
-        _, chosen = service.candidates(date, first, None)
-    except service.NotFound:
-        return pd.DataFrame()
-    tables = []
-    for book in chosen["found"]:
-        try:
-            legs = table if (book == first and table is not None) else service.candidates(date, book, None)[0]
-        except service.NotFound:
-            continue
-        tables.append(legs.assign(book=book))
-    return pd.concat(tables) if tables else pd.DataFrame()
-
-
-def perfect(date: str | None, book: str | None, model: str | None) -> dict:
-    """The chosen day's perfect props, and the latest finished day's with how they did."""
-    table, chosen = service.candidates(date, book, model)
-    games = service.load_games()
-    today = perfect_props.find(_every_book(chosen["date"], chosen["book"], table), games, chosen["date"])
-    started = {e for e, tip in service._tips().items() if service._started(tip)}
-    today = [{**p, "started": p["event_id"] in started} for p in today]
-    recap = None
-    # The current list and its graded recap can coexist while a slate is in progress.
-    for day in [d["date"] for d in service.days() if d["date"] <= chosen["date"]][:RECAP_LOOKBACK]:
-        if games.empty:
-            break
-        found = today if day == chosen["date"] else perfect_props.find(_every_book(day), games, day)
-        done = [p for p in perfect_props.grade(found, games, day) if p["hit"] is not None]
-        if done:
-            recap = {"date": day, "hit": sum(p["hit"] for p in done), "total": len(done), "props": done}
-            if day == chosen["date"]:
-                graded = {p["leg_id"] for p in done}
-                today = [p for p in today if p["leg_id"] not in graded]
-            break
-
-    def with_photo(props: list[dict]) -> list[dict]:
-        return [{**p, "photo": nba_parlay.headshot_url(p["player_id"])} for p in props]
-    if recap:
-        recap = {**recap, "props": with_photo(recap["props"])}
-    return {"date": chosen["date"], "book": chosen["book"], "props": with_photo(today), "recap": recap}

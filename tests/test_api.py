@@ -473,14 +473,6 @@ def test_the_player_list_is_empty_without_game_logs(client):
     assert client.get("/api/players").json() == []
 
 
-def test_picks_list_each_line_with_every_model_and_the_liked_bets(client):
-    body = client.get("/api/picks").json()
-    assert body["date"] == DAY
-    assert {line["player"] for line in body["lines"]} == {"Jaylen Brown", "Jalen Brunson"}
-    assert all(line["models"][0]["id"] == "minutes-v1" for line in body["lines"])
-    assert [p["player"] for p in body["liked"]] == ["Jalen Brunson"]     # 34 projected vs 24.5
-
-
 def test_picks_for_a_day_without_lines_is_a_404(client):
     assert client.get("/api/picks", params={"date": "2020-01-01"}).status_code == 404
 
@@ -569,15 +561,6 @@ def test_the_cache_drops_expired_entries_and_never_grows_past_its_limit(monkeypa
     service.clear_cache()
 
 
-def test_an_upload_too_big_by_its_declared_size_is_refused_before_it_is_read(client):
-    big = str(api_app.MAX_UPLOAD_BYTES + 1)
-    response = client.post("/api/slip/read", content=b"x", headers={
-        "content-type": "multipart/form-data; boundary=b", "content-length": big})
-    assert response.status_code == 413
-    assert api_app._upload_size_error(None).status_code == 411
-    assert api_app._upload_size_error("1024") is None
-
-
 def test_board_legs_carry_the_models_tracked_pick(client):
     board = client.get("/api/board").json()
     assert all(isinstance(leg["pick"], bool) for leg in board["legs"])
@@ -600,14 +583,13 @@ def test_a_game_that_has_tipped_off_is_marked_started_and_left_out_of_suggestion
         assert client.get("/api/ideas", params={"style": style}).json() == []
 
 
-def test_the_simulation_and_perfect_props_routes_answer_for_a_game_on_the_board(client):
+def test_the_simulation_route_answers_for_a_game_on_the_board(client):
     board = client.get("/api/board").json()
     game = board["games"][0]["game"]
     sim = client.get("/api/simulate", params={"game": game}).json()
     assert sim["runs"] == 5000 and set(sim["teams"]) == {sim["away"], sim["home"]}
     assert client.get("/api/simulate", params={"game": "Nobody @ Nowhere"}).status_code == 404
-    perfect = client.get("/api/perfect").json()
-    assert perfect["props"] == [] and perfect["recap"] is None       # no game logs in this fixture
+    assert client.get("/api/perfect").status_code != 200             # retired with Perfect Props
 
 
 
@@ -628,3 +610,13 @@ def test_the_signal_record_answers_for_the_recommended_model_and_rejects_unknown
     assert set(body) == {"since", "model", "price", "both", "model_name"}
     assert body["since"] is None                       # no price flags logged in the test ledger
     assert client.get("/api/signals", params={"book": "nowhere"}).status_code == 404
+
+
+def test_hashed_assets_are_cached_for_good_and_big_answers_are_compressed(client):
+    from edgefinder.api import app as api_app
+    if api_app.WEB_DIST.exists():
+        asset = next((api_app.WEB_DIST / "assets").glob("*.js"))
+        response = client.get(f"/assets/{asset.name}")
+        assert "immutable" in response.headers["cache-control"]
+    board = client.get("/api/board", headers={"Accept-Encoding": "gzip"})
+    assert board.headers.get("content-encoding") == "gzip"

@@ -79,7 +79,7 @@ def test_long_shot_revision_records_separately_from_the_saved_trial():
     assert current and current != previous
     record = sr.summary()
     assert record["long_shot"]["offered"] == record["long_shot_previous"]["offered"] == 1
-    assert record["long_shot_protocol"]["id"] == "long-shot-v2"
+    assert record["long_shot_protocol"]["id"] == "long-shot-v3"
     assert record["long_shot_previous_protocol"]["id"] == "long-shot-v1"
 
 

@@ -4,6 +4,22 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Faster pages, and a lighter Parlay
+
+- The board is built once a minute and served from the last build while a new one is worked
+  out in the background; the server builds the board and Record as it starts. Quote evidence
+  works out each player's history once instead of once per leg (output checked identical), and
+  the tamper-chain check is kept until the ledger files change. Responses are gzipped and the
+  built app's hashed files are cached by the browser. Through the public link: board 0.3s and
+  103 KB (was 5-10s and 1.85 MB); Record 0.2s (was 12s cold).
+- A game's breakdown and simulation open from buttons. Suggested slips are built from starred
+  legs first and say so. Removed Perfect Props, the slip-photo check and the Picks list
+  (`/api/perfect`, `/api/slip/read|match|review`, `/api/picks`).
+- The long-shot trial restarts as `long-shot-v3`: changing the slip code closes a trial to new
+  offers (v2 had been closed since today's earlier commits). Record shows v2 as the previous trial.
+- Validation: `pytest` 1,585 passed; `ruff check` clean; `vitest` 113 passed; `npm run build`
+  succeeded; timed the pages through the public link.
+
 ### Three tabs, and ★ means the model and the price agree
 
 - Over / Under legs are tagged Model (the model's pick), Price (FanDuel pays at least 3% over

@@ -54,6 +54,7 @@ export function SuggestedSlip({ ideas, legs, sameGame, styles, style, onStyle, i
       {STYLE_NOTES[style] && !!ideas?.length && <p className="mt-2 text-xs text-muted">{STYLE_NOTES[style]}</p>}
       {idea && (
         <div key={idea.legs.join(',')} className="rise">
+          {idea.from_stars && <p className="mt-2 text-xs font-bold text-good">★ Built from starred picks only.</p>}
           <p className="mt-2 text-xs text-muted">
             Break-even hit rate: {(idea.break_even_pct ?? 100 / idea.pays).toFixed(1)}% at this payout.
             {' '}{idea.price_basis ?? 'Simulated payout from recorded leg prices'}; an actual sportsbook parlay quote may differ.

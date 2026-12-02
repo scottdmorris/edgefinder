@@ -1,10 +1,9 @@
 """The game simulation and Perfect Props."""
 
-import numpy as np
 import pandas as pd
 import pytest
 
-from edgefinder.tracking import game_sim, perfect_props
+from edgefinder.tracking import game_sim
 from edgefinder.api import service, showcase
 from edgefinder.data import nba_game_lines
 
@@ -52,58 +51,10 @@ def test_the_typical_games_box_score_adds_up_to_its_final_score():
         assert listed + typical["rest"][team] == typical["score"][team]
 
 
-# ---- perfect props ---------------------------------------------------------------------------
-
 def _logs(points, rebounds=None, start="2026-11-01"):
     days = pd.date_range(start, periods=len(points))
     return pd.DataFrame({"player_id": 1, "game_date": days, "season": "2026-27", "pts": points,
                          "reb": rebounds or [5] * len(points), "ast": 3, "fg3m": 1})
-
-
-def _table(*legs):
-    rows = [{"Side": side, "line": line, "Odds": odds, "player_id": 1, "Player": "Jalen", "Game": "A @ B",
-             "event_id": "e1", "stat_key": stat, "Leg": f"Jalen · {bet}"} for side, line, odds, stat, bet in legs]
-    return pd.DataFrame(rows, index=range(100, 100 + len(rows)))
-
-
-def test_the_hardest_line_cleared_in_every_game_is_kept_best_price_first():
-    logs = _logs([12, 15, 18, 11, 20, 14, 13, 16])          # never under 11
-    table = _table(("Over", 9.5, -900, "points", "Over 9.5 points"),
-                   ("10+", 9.5, -1100, "points", "10+ points"),
-                   ("Over", 12.5, -300, "points", "Over 12.5 points"),       # missed once (11)
-                   ("15+", 14.5, 200, "points", "15+ points"))
-    found = perfect_props.find(table, logs, "2026-11-20")
-    assert [(p["bet"], p["odds"], p["games"]) for p in found] == [("Over 9.5 points", -900, 8)]
-
-
-def test_too_few_games_or_a_rung_fanduel_does_not_offer_is_not_a_perfect_prop():
-    assert perfect_props.find(_table(("Over", 5.5, -500, "points", "Over 5.5 points")),
-                              _logs([10] * 5), "2026-11-20") == []
-    assert perfect_props.find(_table(("7+", 6.5, -500, "points", "7+ points")),
-                              _logs([10] * 9), "2026-11-20") == []
-
-
-def test_grading_says_hit_or_miss_from_that_nights_box_score_and_none_without_one():
-    logs = _logs([12] * 8 + [9])
-    found = perfect_props.find(_table(("Over", 9.5, -900, "points", "Over 9.5 points")), logs, "2026-11-09")
-    assert [p["hit"] for p in perfect_props.grade(found, logs, "2026-11-09")] == [False]
-    assert [p["hit"] for p in perfect_props.grade(found, logs, "2026-11-10")] == [None]
-    assert np.isnan(perfect_props.grade(found, logs.assign(pts=np.nan), "2026-11-09")[0]["actual"])
-
-
-def test_same_day_recap_keeps_upcoming_props(monkeypatch):
-    day = "2026-11-25"
-    props = [{"leg_id": pid, "player_id": pid, "event_id": f"e{pid}", "stat": "points", "line": 9.5}
-             for pid in (1, 2)]
-    monkeypatch.setattr(service, "candidates", lambda *a: (pd.DataFrame(), {"date": day, "book": "fanduel"}))
-    monkeypatch.setattr(service, "load_games", lambda: _logs([12], start=day))
-    monkeypatch.setattr(service, "days", lambda: [{"date": day}])
-    monkeypatch.setattr(service, "_tips", dict)
-    monkeypatch.setattr(showcase, "_every_book", lambda *a: pd.DataFrame())
-    monkeypatch.setattr(perfect_props, "find", lambda *a: props)
-    result = showcase.perfect(day, None, None)
-    assert [p["leg_id"] for p in result["props"]] == [2]
-    assert [p["leg_id"] for p in result["recap"]["props"]] == [1]
 
 
 def test_historical_simulation_only_passes_pregame_history_to_inputs(monkeypatch):

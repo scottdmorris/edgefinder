@@ -9,11 +9,12 @@ cached for a short time so a page of taps doesn't re-read the files each time.
 import datetime as dt
 import hashlib
 import json
+import logging
 import math
 import time
 from collections.abc import Callable
 from concurrent.futures import Future
-from threading import Lock
+from threading import Lock, Thread
 
 import pandas as pd
 
@@ -25,6 +26,7 @@ from ..tracking import (ev_log, ev_screen, nba_alt, nba_alt_stats, nba_paper, nb
                         price_gaps, signals)
 from . import suggestion_service
 
+log = logging.getLogger(__name__)
 CACHE_SECONDS = 60
 CACHE_MAX_ENTRIES = 256
 IDEAS_SHOWN = 3
@@ -36,25 +38,50 @@ BOOK_NAMES = {"fanduel": "FanDuel", "draftkings": "DraftKings", "kalshi": "Kalsh
 _cache: dict[tuple, tuple[float, object]] = {}
 _inflight: dict[tuple, Future] = {}
 _cache_lock = Lock()
+_stale: dict[tuple, tuple[float, object]] = {}   # last values kept past expiry
 
 
 class NotFound(ValueError):
     """The day, price source or model asked for has no lines."""
 
 
-def cached(key: tuple, compute: Callable, seconds: float = CACHE_SECONDS):
+def cached(key: tuple, compute: Callable, seconds: float = CACHE_SECONDS, stale_ok: bool = False):
     """`compute()`, reused for `seconds`. Entries past their time are dropped on each write and
-    the cache never holds more than CACHE_MAX_ENTRIES, so odd requests can't grow it for good."""
+    the cache never holds more than CACHE_MAX_ENTRIES, so odd requests can't grow it for good.
+    With `stale_ok`, an expired value is still returned at once while a background thread
+    works out the new one, so a page never waits on a rebuild it has already seen once."""
     with _cache_lock:
         hit = _cache.get(key)
         if hit and time.monotonic() < hit[0]:
             return hit[1]
+        if stale_ok:
+            hit = hit or _stale.get(key)
+            if not hit or hit[1] is None:
+                hit = None
+            if key not in _stale and len(_stale) >= CACHE_MAX_ENTRIES:
+                del _stale[next(iter(_stale))]
+            _stale.setdefault(key, (0.0, None))
         pending = _inflight.get(key)
         owner = pending is None
         if pending is None:
             pending = _inflight[key] = Future()
+    if stale_ok and hit:
+        if owner:
+            Thread(target=_refresh, args=(key, compute, seconds, pending), daemon=True).start()
+        return hit[1]
     if not owner:
         return pending.result()
+    return _fill(key, compute, seconds, pending)
+
+
+def _refresh(key: tuple, compute: Callable, seconds: float, pending: Future) -> None:
+    try:
+        _fill(key, compute, seconds, pending)
+    except Exception:                       # the stale value stays; the next request tries again
+        log.exception("background refresh of %s failed", key[0])
+
+
+def _fill(key: tuple, compute: Callable, seconds: float, pending: Future):
     try:
         value = compute()
     except BaseException as error:
@@ -71,6 +98,8 @@ def cached(key: tuple, compute: Callable, seconds: float = CACHE_SECONDS):
             while len(_cache) >= CACHE_MAX_ENTRIES:
                 del _cache[min(_cache, key=lambda k: _cache[k][0])]
             _cache[key] = (now + seconds, value)
+            if key in _stale:
+                _stale[key] = (now + seconds, value)
             del _inflight[key]
     pending.set_result(value)
     return value
@@ -79,6 +108,7 @@ def cached(key: tuple, compute: Callable, seconds: float = CACHE_SECONDS):
 def clear_cache() -> None:
     with _cache_lock:
         _cache.clear()
+        _stale.clear()
         _inflight.clear()
 
 
@@ -275,10 +305,14 @@ def candidate_rows(date: str | None, book: str | None, model: str | None) -> tup
 
 def candidates(date: str | None, book: str | None, model: str | None) -> tuple[pd.DataFrame, dict]:
     table, chosen = candidate_rows(date, book, model)
-    table = suggestion_service.enrich(table, {k: chosen[k] for k in ("date", "book", "model")},
-                                      load_ledger(), load_alt(), load_games(), dt.datetime.now(dt.timezone.utc))
-    # Model / Price / Both: the price screen's flag for this very side at this book, if any
-    return signals.tag(table, price_flags(chosen["date"]), chosen["book"]), chosen
+
+    def build() -> pd.DataFrame:
+        enriched = suggestion_service.enrich(table, {k: chosen[k] for k in ("date", "book", "model")},
+                                             load_ledger(), load_alt(), load_games(),
+                                             dt.datetime.now(dt.timezone.utc))
+        # Model / Price / Both: the price screen's flag for this very side at this book, if any
+        return signals.tag(enriched, price_flags(chosen["date"]), chosen["book"])
+    return cached(("enriched", chosen["date"], chosen["book"], chosen["model"]), build), chosen
 
 
 def _leg(index: int, row: pd.Series, averages: dict, teams: dict[int, str], date: str) -> dict:
@@ -338,7 +372,13 @@ def _games(table: pd.DataFrame, book: str = "fanduel") -> list[dict]:
 
 
 def board(date: str | None = None, book: str | None = None, model: str | None = None) -> dict:
-    """Everything the Parlay screen opens with."""
+    """Everything the Parlay screen opens with: built once a minute at most, and served from the
+    last build (refreshed behind the scenes) once one exists."""
+    date, book, model, _ = _choose(date, book, model)
+    return cached(("board", date, book, model), lambda: _board(date, book, model), stale_ok=True)
+
+
+def _board(date: str, book: str, model: str) -> dict:
     table, chosen = candidates(date, book, model)
     found = chosen["found"]
     averages = _averages()
@@ -501,18 +541,28 @@ def ideas(date: str | None, book: str | None, model: str | None, style: str,
     if style in (suggestion_service.STYLE, nba_parlay.LONG_SHOT):
         pool = pool[pool["quality"].map(lambda q: q["eligible"])]
 
-    def search() -> pd.DataFrame:
+    def search(legs: pd.DataFrame) -> pd.DataFrame:
         if style == nba_parlay.LONG_SHOT:      # many legs across games; not built for one game
-            return nba_parlay.long_shot_slip(pool.iloc[:0] if game else pool,
+            return nba_parlay.long_shot_slip(legs.iloc[:0] if game else legs,
                                              bench=nba_parlay.bench_players(_averages()))
         return nba_parlay.suggest_parlays(
-            pool, top=IDEAS_SHOWN, min_chance=nba_parlay.STYLES[style],
+            legs, top=IDEAS_SHOWN, min_chance=nba_parlay.STYLES[style],
             min_profit=nba_parlay.MIN_PROFIT[style], real_leg_decimal=1.10 if style == suggestion_service.STYLE else nba_parlay.REAL_LEG_DECIMAL,
             max_legs=2 if style == suggestion_service.STYLE else 4,
             one_per_game=not game, bench=nba_parlay.bench_players(_averages()))
-    slips = cached(("ideas", chosen["date"], chosen["book"], chosen["model"], style, game, tuple((int(i), float(r["Odds"]), float(r["prob"]), r.get("quality", {}).get("eligible"))
-                                     for i, r in pool.iterrows())), search,
-                   300)
+
+    def find(legs: pd.DataFrame) -> pd.DataFrame:
+        key = tuple((int(i), float(r["Odds"]), float(r["prob"]), r.get("quality", {}).get("eligible"))
+                    for i, r in legs.iterrows())
+        return cached(("ideas", chosen["date"], chosen["book"], chosen["model"], style, game, key),
+                      lambda: search(legs), 300)
+    # slips built from the starred legs first (model and price agreeing; X+ model picks), and
+    # from every leg only when the stars can't make one
+    starred = pool[starred_mask(pool)] if style != nba_parlay.LONG_SHOT else pool.iloc[:0]
+    slips = find(starred) if len(starred) >= 2 else pd.DataFrame()
+    from_stars = not slips.empty
+    if slips.empty:
+        slips = find(pool)
     result = []
     now = dt.datetime.now(dt.timezone.utc)
     for _, row in slips.iterrows():
@@ -521,9 +571,21 @@ def ideas(date: str | None, book: str | None, model: str | None, style: str,
         tracked = suggestion_service.archive_idea(chosen, style, game, table, ids, probability, payout, now)
         result.append({"legs": ids, "chance_pct": _num(probability * 100, 1), "pays": _num(payout, 2),
                        "ev_pct": _num(row["EV %"], 1), "tracked_id": tracked,
-                       "break_even_pct": _num(100 / payout, 1),
+                       "break_even_pct": _num(100 / payout, 1), "from_stars": from_stars,
                        "price_basis": "Simulated payout from recorded leg prices"})
     return result
+
+
+def starred_mask(table: pd.DataFrame) -> pd.Series:
+    """The legs the board stars: Over / Under where the model and the price agree, X+ rungs the
+    model picks (they have no price check yet)."""
+    if table.empty or "Side" not in table.columns:
+        return pd.Series(False, index=table.index)
+    rung = table["Side"].astype(str).str.endswith("+")
+    signal = table["signal"] if "signal" in table.columns else pd.Series(None, index=table.index)
+    pick = (table["model_pick"].fillna(False).astype(bool) if "model_pick" in table.columns
+            else pd.Series(False, index=table.index))
+    return (~rung & (signal == "both")) | (rung & pick)
 
 
 def price_slip(date: str | None, book: str | None, model: str | None, leg_ids: list[int],

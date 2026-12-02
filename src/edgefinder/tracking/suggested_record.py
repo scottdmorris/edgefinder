@@ -17,10 +17,6 @@ from ..models import nba_stat_model
 from . import settlement
 
 DB_PATH = Path(__file__).resolve().parents[3] / "data" / "suggested_slips.sqlite3"
-# The indexed lookup refactor was verified against the old board output. Accept
-# this exact transition for existing trials while keeping their saved protocol.
-_PRE_INDEXED_QUOTES = "14c5e5d8f93fa828ad1185e48af45a269c07f89e246037b15dd0092dd23e0a27"
-_INDEXED_QUOTES = "d47e8dfd875b7a55a0c175520522990f15edd1daa038d21135964e3d65542412"
 EXPERIMENT = {"id": "higher-hit-v1", "model": "context-v2", "book": "fanduel",
               "style": "Higher hit rate", "legs": 2, "min_joint_probability": .60,
               "min_return": 1.30, "min_ev": .02, "min_history": 10,
@@ -38,7 +34,11 @@ LONG_SHOT_V1 = {"id": "long-shot-v1", "model": "context-v2", "book": "kalshi",
                         "review_after_game_days": 60,
                         "success": "positive flat-unit return over the review window",
                         "fees": "before Kalshi fees; product of the leg prices"}
-LONG_SHOT_EXPERIMENT = LONG_SHOT_V1 | {"id": "long-shot-v2"}
+LONG_SHOT_V2 = LONG_SHOT_V1 | {"id": "long-shot-v2"}
+# v3: the same rules, restarted on 2026-12-01 after the app's slip code changed (starred legs
+# first, cached evidence): any change to the recipe files closes a trial to new offers.
+LONG_SHOT_EXPERIMENT = LONG_SHOT_V1 | {"id": "long-shot-v3"}
+LONG_SHOT_PREVIOUS = (LONG_SHOT_V2, LONG_SHOT_V1)     # newest first; the latest with offers is shown
 EXPERIMENTS = {spec["id"]: spec for spec in (EXPERIMENT, LONG_SHOT_EXPERIMENT)}
 
 
@@ -73,10 +73,6 @@ def freeze_protocol(db: sqlite3.Connection, spec: dict | None = None) -> None:
     stored = db.execute("SELECT payload FROM protocol WHERE id=?", (spec["id"],)).fetchone()[0]
     if stored == protocol:
         return
-    if hashes["suggestion_service.py"] == _INDEXED_QUOTES:
-        original_hashes = hashes | {"suggestion_service.py": _PRE_INDEXED_QUOTES}
-        if stored == json.dumps(spec | {"recipe_sha256": original_hashes}, sort_keys=True):
-            return
     raise ValueError("Experiment rules changed: use a new experiment ID")
 
 
@@ -166,7 +162,9 @@ def summary(path: Path | None = None) -> dict:
                 for i, p, r in db.execute("SELECT id,payload,result FROM offers")]
         trial, trial_protocol = _trial(db, rows, EXPERIMENT)
         long_shot, long_shot_protocol = _trial(db, rows, LONG_SHOT_EXPERIMENT)
-        legacy, legacy_protocol = _trial(db, rows, LONG_SHOT_V1)
+        legacy, legacy_protocol = next(
+            ((facts, spec) for facts, spec in (_trial(db, rows, s) for s in LONG_SHOT_PREVIOUS)
+             if facts["offered"]), (facts([]), None))
     return {"offered": facts(rows), "experiment": trial, "protocol": trial_protocol,
             "long_shot": long_shot, "long_shot_protocol": long_shot_protocol,
             "long_shot_previous": legacy if legacy["offered"] else None,

@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { api, type BoardGame, type Leg, type PerfectProps as Data, type Simulation } from '../lib/api'
+import { api, type BoardGame, type Simulation } from '../lib/api'
 import { GameSim } from './GameSim'
-import { PerfectProps } from './PerfectProps'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
@@ -43,30 +42,4 @@ it('offers retry when the simulation cannot be run', async () => {
   expect(await screen.findByRole('alert')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Retry simulation' }))
   expect(await screen.findByText('108–104')).toBeTruthy()
-})
-
-const prop = { leg_id: 7, player: 'Jalen Suggs', player_id: 3, game: 'X @ Y', event_id: 'e', stat: 'assists',
-  bet: 'Over 1.5 assists', side: 'Over', line: 1.5, odds: -900, games: 8, book: 'fanduel', low: 2, photo: '' }
-const data: Data = { date: '2026-11-25', book: 'fanduel', props: [prop, { ...prop, leg_id: 8, player_id: 4, player: 'P.J. Washington', book: 'kalshi', odds: -2400 }],
-  recap: { date: '2026-11-24', hit: 11, total: 12, props: [{ ...prop, actual: 1, hit: false }] } }
-
-it('lists perfect props with their streak and what $10 wins, adds one from this book, and grades the last day', async () => {
-  vi.spyOn(api, 'perfect').mockResolvedValue(data)
-  const toggle = vi.fn()
-  render(<PerfectProps market={{}} legsById={new Map([[7, { id: 7 } as Leg]])} selected={[]} toggle={toggle} />)
-  const add = await screen.findByRole('button', { name: 'Add Jalen Suggs Over 1.5 assists at -900' })
-  expect(screen.getAllByText('8/8')).toHaveLength(2)
-  expect(screen.getByText('$10 wins $1.11')).toBeTruthy()
-  expect(screen.queryByRole('button', { name: /Add P.J. Washington/ })).toBeNull()   // another book's price
-  fireEvent.click(add)
-  expect(toggle).toHaveBeenCalledWith(7)
-  expect(screen.getByRole('listitem', { name: 'Jalen Suggs Over 1.5 assists: missed with 1' })).toBeTruthy()
-  expect(screen.getByText(/perfect props$/i, { selector: 'div' })).toBeTruthy()
-})
-
-it('shows only how a finished day went when the chosen day is over', async () => {
-  vi.spyOn(api, 'perfect').mockResolvedValue({ ...data, props: [], recap: { ...data.recap!, date: data.date } })
-  render(<PerfectProps market={{}} legsById={new Map()} selected={[]} toggle={vi.fn()} />)
-  expect(await screen.findByRole('list', { name: 'How each did' })).toBeTruthy()
-  expect(screen.queryByText(/No line on today/)).toBeNull()
 })

@@ -1,8 +1,8 @@
 // Parlay: the day's top picks, the games, then a game's props, a suggested slip and your slip.
 // ★ marks a side the model and the price agree on (X+ rungs: the model's picks). The day, price
 // source and model sit in one summary row that opens into the full choices.
-import { useEffect, useMemo, useState } from 'react'
-import { api, type Board, type BoardGame, type Idea, type Leg, type Market } from '../lib/api'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { api, type Board, type Idea, type Leg, type Market } from '../lib/api'
 import { american, money } from '../lib/ladder'
 import { useSlip } from '../lib/slip'
 import { topPicks, withStars, type TopPick } from '../lib/signals'
@@ -162,8 +162,14 @@ export function Parlay() {
           <div className="mt-6">
             <GameProps key={chosenGame.game} game={chosenGame} legs={shown} selected={slip.legs} toggle={slip.toggle}
               kalshi={board.book === 'kalshi'} onBack={() => setGame(ALL)} xPlusRecord={board.x_plus_record}>
-              <GameBreakdown key={`${marketKey}|${boardRevision}`} market={chosen} game={chosenGame.game} />
-              <SimButton key={chosenGame.game} market={chosen} game={chosenGame} />
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Reveal key={`b|${marketKey}|${boardRevision}|${chosenGame.game}`} label="📊 Game breakdown">
+                  <GameBreakdown market={chosen} game={chosenGame.game} />
+                </Reveal>
+                <Reveal key={`s|${chosenGame.game}`} label="▶ Watch sim">
+                  <GameSim market={chosen} game={chosenGame} />
+                </Reveal>
+              </div>
             </GameProps>
           </div>
         ) : (
@@ -216,12 +222,13 @@ function TopPicks({ items, selected, toggle }: { items: QuickAdd[]; selected: nu
   </Section>
 }
 
-/** The simulation is fetched only when asked for: it is a show, not a pick. */
-function SimButton({ market, game }: { market: Market; game: BoardGame }) {
+/** Extras (the breakdown, the simulation) are fetched only when asked for, so a game's props
+ * come first and the page loads one request lighter. Open, they take the full width. */
+function Reveal({ label, children }: { label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false)
-  if (open) return <GameSim market={market} game={game} />
+  if (open) return <div className="w-full">{children}</div>
   return <button type="button" onClick={() => setOpen(true)}
-    className="mt-3 min-h-10 rounded-full border border-line px-4 text-sm font-bold hover:border-line-strong">▶ Watch sim</button>
+    className="min-h-10 rounded-full border border-line px-4 text-sm font-bold hover:border-line-strong">{label}</button>
 }
 
 function Loading() {
