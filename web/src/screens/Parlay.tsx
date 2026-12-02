@@ -6,6 +6,7 @@ import { api, type Board, type Idea, type Leg, type Market } from '../lib/api'
 import { american, money } from '../lib/ladder'
 import { useSlip } from '../lib/slip'
 import { topPicks, withStars, type TopPick } from '../lib/signals'
+import { loadPrices, savePrices } from '../lib/prefs'
 import { Empty, Pills, Section } from '../components/ui'
 import { BookBadge } from '../components/BookBadge'
 import { SlipPanel } from '../components/SlipPanel'
@@ -25,7 +26,12 @@ function gameFromHash(): string {
 }
 
 export function Parlay() {
-  const [market, setMarket] = useState<Market>({})
+  // the price source and model you picked last time; the day always starts on today
+  const [market, setMarketState] = useState<Market>(loadPrices)
+  const setMarket = (next: Market) => {
+    setMarketState(next)
+    savePrices({ book: next.book, model: next.model })
+  }
   const [board, setBoard] = useState<Board | null>(null)
   const [boardRevision, setBoardRevision] = useState(0)
   const [error, setError] = useState<string | null>(null)
@@ -118,9 +124,9 @@ export function Parlay() {
           <div className="rise mt-3 space-y-4 rounded-2xl border border-line bg-raised p-4">
             <Pills label="Game day" value={board.date}
               options={board.days.map((d) => ({ id: d.date, label: d.label }))}
-              onChange={(date) => { setMarket({ date }); setGame(ALL) }} />
+              onChange={(date) => { setMarket({ book: market.book, model: market.model, date }); setGame(ALL) }} />
             <Pills label="Prices" value={board.book} options={board.books.map((b) => ({ id: b.id, label: <BookBadge book={b.id} /> }))}
-              onChange={(book) => setMarket({ date: board.date, book })} />
+              onChange={(book) => setMarket({ date: board.date, book, model: market.model })} />
             <div>
               <Pills label="Model" value={board.model} onChange={(id) => setMarket({ ...chosen, model: id })}
                 options={board.models.map((m) => ({ id: m.id, label: `${m.short}${m.record ? ` ${m.record}` : ''}${m.recommended ? ' ★' : ''}` }))} />
@@ -180,7 +186,7 @@ export function Parlay() {
             </Section>
             <Section title="Find a player" aside="Recorded prices, not live quotes">
               <PropsBrowser legs={shown} selected={slip.legs} toggle={slip.toggle} kalshi={board.book === 'kalshi'} searchOnly
-                other={otherBook && { name: otherBook.name, go: () => setMarket({ date: board.date, book: otherBook.id }) }} />
+                other={otherBook && { name: otherBook.name, go: () => setMarket({ date: board.date, book: otherBook.id, model: market.model }) }} />
             </Section>
           </>
         )}

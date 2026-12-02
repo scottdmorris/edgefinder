@@ -4,6 +4,14 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Parlay keeps the prices you pick
+
+- The price source and model chosen on Parlay are remembered in the browser: they stay when you
+  change the day, switch tabs or come back later. The day still opens on today. Blocked storage
+  falls back to the defaults.
+- Validation: `vitest` 115 passed; `npm run build` succeeded; in the app, chose DraftKings, left
+  Parlay and came back to DraftKings.
+
 ### Faster pages, and a lighter Parlay
 
 - The board is built once a minute and served from the last build while a new one is worked
