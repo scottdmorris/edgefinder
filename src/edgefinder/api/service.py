@@ -128,6 +128,13 @@ def load_alt_stats() -> pd.DataFrame:
     return cached(("alt_stats",), nba_alt_stats.load_ledger)
 
 
+def _all_x_plus() -> pd.DataFrame:
+    """Every X+ rung's record, points and the other stats, for looking up tip-offs."""
+    points, others = load_alt(), load_alt_stats()
+    frames = [f for f in (points.assign(stat="points"), others) if not f.empty]
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
 def load_moneylines() -> pd.DataFrame:
     return cached(("moneylines",), nba_moneylines.load)
 
@@ -309,7 +316,7 @@ def candidates(date: str | None, book: str | None, model: str | None) -> tuple[p
 
     def build() -> pd.DataFrame:
         enriched = suggestion_service.enrich(table, {k: chosen[k] for k in ("date", "book", "model")},
-                                             load_ledger(), load_alt(), load_games(),
+                                             load_ledger(), _all_x_plus(), load_games(),
                                              dt.datetime.now(dt.timezone.utc))
         # Model / Price / Both: the price screen's flag for this very side at this book, if any
         return signals.tag(enriched, price_flags(chosen["date"]), chosen["book"])

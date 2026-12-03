@@ -4,6 +4,16 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Tip-off times for every stat and X+ rung
+
+- Rebounds, assists and threes legs, and their X+ rungs, showed "Game has started or its start
+  time is unavailable" and were never suggested. The tip-off lookup only searched the chosen
+  model's rows (those stats are recorded under the rolling average only), never read the
+  rebounds, assists and threes X+ ledger, and matched X+ rungs without their stat. It now keys
+  on the stat, prefers the chosen model's row and falls back to whichever model recorded the
+  bet, and reads both X+ ledgers. On 2026-12-03 no leg on the FanDuel or Kalshi board was left
+  without a tip-off.
+
 ### Steady stack
 
 - A new **Steady stack** style in the suggested slip (`nba_parlay.steady_stack_slips`,

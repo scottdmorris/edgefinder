@@ -99,3 +99,26 @@ def test_indexed_quotes_preserve_first_ledger_row_and_snapshot_cutoffs(monkeypat
     assert row.Odds == 250
     assert row.quality["eligible"] is False
     assert row.comparisons[0]["odds"] == 250
+
+
+def test_rebounds_and_x_plus_rungs_get_their_tip_off_from_whichever_ledger_recorded_them():
+    """Rebounds, assists and threes are priced only by the rolling average, and their X+ rungs
+    live in their own ledger: the chosen model's tip-off lookup must still find them."""
+    pool, ledger = table()
+    base = pool[(pool.player_id == 1) & (pool.Side == "Over")].iloc[0]
+    over = base.copy()
+    over[["stat_key", "Stat", "line"]] = ["rebounds", "Rebounds", 5.5]
+    rung = base.copy()
+    rung[["stat_key", "Stat", "Side", "line"]] = ["rebounds", "Rebounds", "6+", 5.5]
+    extra = pd.DataFrame([over, rung], index=[901, 902])
+    first = ledger[ledger.player_id == 1].iloc[0]
+    rebounds = ledger.iloc[:1].assign(stat="rebounds", line=5.5, model_version="ewma-v1")
+    ladder = pd.DataFrame([{"event_id": first.event_id, "player_id": 1, "threshold": 6,
+                            "stat": "rebounds", "model_version": "ewma-v1",
+                            "commence_time": first.commence_time, "recorded_at": first.recorded_at}])
+    games = history().assign(reb=8, ast=4, fg3m=2)
+    out = ss.enrich(pd.concat([pool, extra]), CHOSEN, pd.concat([ledger, rebounds]), ladder, games, NOW)
+    assert out.loc[901, "tip"] == first.commence_time
+    assert out.loc[902, "tip"] == first.commence_time
+    for leg in (901, 902):
+        assert "Game has started or its start time is unavailable" not in out.loc[leg, "quality"]["warnings"]

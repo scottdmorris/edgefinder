@@ -47,18 +47,24 @@ def _snapshots_by_player(frame: pd.DataFrame) -> Callable[[Hashable], pd.DataFra
 
 
 def _recorded_quotes(frame: pd.DataFrame, chosen: dict, *, alternate: bool = False) -> dict:
+    """Each recorded bet's tip-off and the time its price was recorded, keyed by event, player,
+    stat and number. The chosen model's own record comes first; rebounds, assists and threes are
+    priced only by the rolling average, so their record stands in for any model."""
     if frame.empty:
         return {}
-    rows = frame[frame.model_version == chosen["model"]]
+    rows = frame
     if not alternate:
         rows = rows[rows.book == chosen["book"]]
-    keys = ["event_id", "player_id", "threshold"] if alternate else ["event_id", "player_id", "stat", "line"]
-    fields = [*keys, "commence_time", "recorded_at"]
+    rows = rows.assign(
+        stat=rows["stat"].fillna("points") if "stat" in rows.columns else "points",
+        _other_model=rows["model_version"] != chosen["model"],
+    ).sort_values("_other_model", kind="stable")
+    number = "threshold" if alternate else "line"
+    fields = ["event_id", "player_id", "stat", number, "commence_time", "recorded_at"]
     quotes = {}
-    for event, player, *values in rows[fields].itertuples(index=False, name=None):
-        *quote, tip, stamp = values
+    for event, player, stat, value, tip, stamp in rows[fields].itertuples(index=False, name=None):
         # The original lookup used the first ledger row for duplicate keys.
-        quotes.setdefault((str(event), player, *quote), (tip, stamp))
+        quotes.setdefault((str(event), player, stat, float(value)), (tip, stamp))
     return quotes
 
 
@@ -95,9 +101,9 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
         event, player_id = str(row["event_id"]), int(row["player_id"])
         player_key = event, row["Player"]
         if alternate:
-            quote = alt_quotes.get((event, player_id, float(row["line"]) + .5))
+            quote = alt_quotes.get((event, player_id, row["stat_key"], float(row["line"]) + .5))
         else:
-            quote = main_quotes.get((event, player_id, row["stat_key"], row["line"]))
+            quote = main_quotes.get((event, player_id, row["stat_key"], float(row["line"])))
         tip, stamp = quote if quote is not None else (None, None)
         # Main sportsbook prices may have been refreshed since the model's early snapshot.
         changed_number = False
