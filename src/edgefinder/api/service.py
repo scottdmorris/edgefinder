@@ -33,6 +33,7 @@ IDEAS_SHOWN = 3
 STEADY_GAMES = 20             # the same window the season backtest measured
 STEADY_MIN_RATE = 0.9
 STEADY_SHOWN = 8
+STEADY_STACK_MAX_PRICE = 0.95   # a leg priced over 95% adds under 5% to the payout
 RECOMMEND_MIN_LINES = 100     # graded lines every model priced before one is recommended
 BOOK_NAMES = {"fanduel": "FanDuel", "draftkings": "DraftKings", "kalshi": "Kalshi"}
 _cache: dict[tuple, tuple[float, object]] = {}
@@ -492,6 +493,18 @@ def steady_for(date: str, table: pd.DataFrame) -> list[dict]:
     their price said (docs/KALSHI_BACKTEST.md). One leg per player and stat, the highest number
     that still qualifies.
     """
+    ranked = sorted(_steady_items(date, table), key=lambda i: (-i["hits"], i["price_pct"], i["player"]))
+    return ranked[:STEADY_SHOWN]
+
+
+def steady_stack_order(date: str, table: pd.DataFrame) -> list[int]:
+    """The Steady legs for a stack, steadiest first and then the safest price, leaving out legs
+    priced so high they add almost nothing to the payout."""
+    usable = [i for i in _steady_items(date, table) if i["price_pct"] <= STEADY_STACK_MAX_PRICE * 100]
+    return [i["leg_id"] for i in sorted(usable, key=lambda i: (-i["hits"], -i["price_pct"], i["player"]))]
+
+
+def _steady_items(date: str, table: pd.DataFrame) -> list[dict]:
     games = load_games()
     if games.empty or table.empty:
         return []
@@ -518,8 +531,7 @@ def steady_for(date: str, table: pd.DataFrame) -> list[dict]:
     best: dict[tuple, dict] = {}
     for item in sorted(found, key=lambda i: (-i["threshold"], -i["odds"])):
         best.setdefault((item["player_id"], item["stat"]), item)
-    ranked = sorted(best.values(), key=lambda i: (-i["hits"], i["price_pct"], i["player"]))
-    return ranked[:STEADY_SHOWN]
+    return list(best.values())
 
 
 def ideas(date: str | None, book: str | None, model: str | None, style: str,
@@ -538,10 +550,13 @@ def ideas(date: str | None, book: str | None, model: str | None, style: str,
         pool = pool[~pool["event_id"].astype(str).isin(started)]
     if pool.empty:
         return []
-    if style in (suggestion_service.STYLE, nba_parlay.LONG_SHOT):
+    if style in (suggestion_service.STYLE, nba_parlay.LONG_SHOT, nba_parlay.STEADY_STACK):
         pool = pool[pool["quality"].map(lambda q: q["eligible"])]
 
     def search(legs: pd.DataFrame) -> pd.DataFrame:
+        if style == nba_parlay.STEADY_STACK:   # many legs across games; not built for one game
+            order = [] if game else [i for i in steady_stack_order(chosen["date"], legs) if i in legs.index]
+            return nba_parlay.steady_stack_slips(legs.loc[order])
         if style == nba_parlay.LONG_SHOT:      # many legs across games; not built for one game
             return nba_parlay.long_shot_slip(legs.iloc[:0] if game else legs,
                                              bench=nba_parlay.bench_players(_averages()))
@@ -558,7 +573,8 @@ def ideas(date: str | None, book: str | None, model: str | None, style: str,
                       lambda: search(legs), 300)
     # slips built from the starred legs first (model and price agreeing; X+ model picks), and
     # from every leg only when the stars can't make one
-    starred = pool[starred_mask(pool)] if style != nba_parlay.LONG_SHOT else pool.iloc[:0]
+    many_legs = style in (nba_parlay.LONG_SHOT, nba_parlay.STEADY_STACK)
+    starred = pool[starred_mask(pool)] if not many_legs else pool.iloc[:0]
     slips = find(starred) if len(starred) >= 2 else pd.DataFrame()
     from_stars = not slips.empty
     if slips.empty:

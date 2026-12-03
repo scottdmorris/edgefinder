@@ -83,7 +83,7 @@ it('shows break-even separately from the estimated chance and labels the paper r
 it('explains the Long shot style, its two-a-game rule and a small chance to one decimal', () => {
   const many = new Map(Array.from({ length: 8 }, (_, i) => [i + 1, leg(i + 1, `Player ${i + 1}`)] as [number, Leg]))
   render(<SuggestedSlip {...base} legs={many} style="Long shot" ideas={[{ legs: [...many.keys()], chance_pct: 6.64, pays: 21.3, ev_pct: 30 }]} />)
-  expect(screen.getByText('Up to two players a game')).toBeTruthy()
+  expect(screen.getByText(/Up to two players a game · 8 legs/)).toBeTruthy()
   expect(screen.getByText(/lost money at real prices/)).toBeTruthy()
   expect(screen.getByText('6.6%')).toBeTruthy()
   expect(screen.getAllByText(/^Player \d/)).toHaveLength(8)
@@ -92,4 +92,23 @@ it('explains the Long shot style, its two-a-game rule and a small chance to one 
 it('points a single-game Long shot to the whole board instead of an empty card', () => {
   render(<SuggestedSlip {...base} sameGame style="Long shot" ideas={[]} />)
   expect(screen.getByText(/clear the game filter/)).toBeTruthy()
+})
+
+it('explains the Steady stack, steps up through its sizes and says what it cost last season', () => {
+  const many = new Map(Array.from({ length: 5 }, (_, i) => [i + 1, leg(i + 1, `Player ${i + 1}`)] as [number, Leg]))
+  const stacks: Idea[] = [{ legs: [1, 2, 3], chance_pct: 70, pays: 1.6, ev_pct: -3 },
+    { legs: [1, 2, 3, 4, 5], chance_pct: 55, pays: 2.1, ev_pct: -6 }]
+  render(<SuggestedSlip {...base} legs={many} style="Steady stack" ideas={stacks} />)
+  expect(screen.getByText(/· 3 legs/)).toBeTruthy()
+  expect(screen.getByText(/not an edge/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Another' }))
+  expect(screen.getByText(/· 5 legs/)).toBeTruthy()
+})
+
+it('says when there are too few steady legs, and sends a single game to the whole board', () => {
+  render(<SuggestedSlip {...base} style="Steady stack" ideas={[]} />)
+  expect(screen.getByText(/Not enough steady legs/)).toBeTruthy()
+  cleanup()
+  render(<SuggestedSlip {...base} sameGame style="Steady stack" ideas={[]} />)
+  expect(screen.getByText(/Steady stack needs legs from several games/)).toBeTruthy()
 })

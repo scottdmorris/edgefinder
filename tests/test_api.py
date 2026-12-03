@@ -223,6 +223,27 @@ def test_steady_lists_legs_a_player_nearly_always_reaches_with_the_price(client,
     assert leg["player"] == "Jaylen Brown" and leg["side"] != "Under"
 
 
+def test_steady_stack_is_a_style_ranked_from_the_steady_legs(client, monkeypatch):
+    monkeypatch.setattr(service, "load_games", _steady_logs)
+    monkeypatch.setattr(service, "_averages", dict)
+    board = client.get("/api/board").json()
+    assert "Steady stack" in board["styles"]
+    table, _ = service.candidates(None, None, None)
+    order = service.steady_stack_order(DAY, table)
+    assert [table.loc[i, "Player"] for i in order] == ["Jaylen Brown"]
+    # two players on the fixture board: too few for even the smallest stack
+    assert client.get("/api/ideas", params={"style": "Steady stack"}).json() == []
+    game = board["games"][0]["game"]
+    assert client.get("/api/ideas", params={"style": "Steady stack", "game": game}).json() == []
+
+
+def test_steady_stack_leaves_out_legs_priced_near_certain(client, monkeypatch):
+    monkeypatch.setattr(service, "load_games", _steady_logs)
+    monkeypatch.setattr(service, "STEADY_STACK_MAX_PRICE", 0.40)       # Brown's leg is 43.5%
+    table, _ = service.candidates(None, None, None)
+    assert service.steady_stack_order(DAY, table) == []
+
+
 def test_steady_is_empty_without_game_logs(client):
     assert client.get("/api/board").json()["steady"] == []
 

@@ -389,12 +389,12 @@ def to_legs(chosen: pd.DataFrame, teams: dict[int, str]) -> list[Leg]:
 # hitting. A slip multiplies its legs' chances, so a few ordinary legs shrink fast.
 # "Long shot" has no chance floor: it is built by long_shot_slip, not searched.
 STYLES = {"Higher hit rate": 0.60, "Safer": 0.35, "Balanced": 0.20, "Bigger payouts": 0.08,
-          "Long shot": 0.0}
+          "Long shot": 0.0, "Steady stack": 0.0}
 DEFAULT_STYLE = "Higher hit rate"
 # A slip must also be worth the stake: the least it may win per $1 (so $10 on Safer wins
 # at least $10), and it needs one real leg, not just locks, so locks only ever help.
 MIN_PROFIT = {"Higher hit rate": .30, "Safer": 1.0, "Balanced": 2.0, "Bigger payouts": 6.0,
-              "Long shot": 0.0}
+              "Long shot": 0.0, "Steady stack": 0.0}
 REAL_LEG_DECIMAL = 1.5          # about -200: the cheapest price that counts as a real leg
 
 
@@ -495,6 +495,36 @@ def long_shot_slip(candidates: pd.DataFrame, legs: int = LONG_SHOT_LEGS,
                           "Pays": summary["decimal_odds"] - 1.0,
                           "EV %": summary["ev_per_unit"] * 100.0, "bets": list(chosen.index)}],
                         columns=columns)
+
+
+# A "steady stack" is the slip people build by hand: legs a player nearly always reaches, stacked
+# for a payout. The legs need no value of their own; the caller picks and ranks them (the API uses
+# each player's last 20 games). Last season these legs hit about as often as their price said, so
+# every leg adds the cut again (docs/STEADY_STACK_BACKTEST.md): offered as a convenience, not an edge.
+STEADY_STACK = "Steady stack"
+STEADY_STACK_SIZES = (3, 5, 8, 10, 15)
+STEADY_STACK_PER_GAME = 2
+
+
+def steady_stack_slips(ranked: pd.DataFrame, sizes: tuple[int, ...] = STEADY_STACK_SIZES,
+                       per_game: int = STEADY_STACK_PER_GAME) -> pd.DataFrame:
+    """One slip for each size that fits: the first legs of `ranked` (best first), one bet a
+    player and at most `per_game` a game, priced with the measured same-game correlations.
+    Same columns as suggest_parlays."""
+    columns = ["Slip", "Legs", "Chance %", "Pays", "EV %", "bets"]
+    usable = ranked.drop_duplicates("player_id")
+    usable = usable[usable.groupby("event_id").cumcount() < per_game]
+    slips = []
+    for size in sizes:
+        if len(usable) < size:
+            break
+        chosen = usable.head(size)
+        summary = correlated.summarise(to_legs(chosen, {}))
+        slips.append({"Slip": "  +  ".join(chosen["Leg"]), "Legs": size,
+                      "Chance %": summary["joint_probability"] * 100.0,
+                      "Pays": summary["decimal_odds"] - 1.0,
+                      "EV %": summary["ev_per_unit"] * 100.0, "bets": list(chosen.index)})
+    return pd.DataFrame(slips, columns=columns)
 
 
 def _worthwhile_legs(candidates: pd.DataFrame) -> pd.DataFrame:

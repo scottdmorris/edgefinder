@@ -4,6 +4,19 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Steady stack
+
+- A new **Steady stack** style in the suggested slip (`nba_parlay.steady_stack_slips`,
+  `service.steady_stack_order`): legs each player reached in 18+ of his last 20 games, steadiest
+  then safest first, one bet a player and at most two a game, as 3, 5, 8, 10 and 15-leg slips
+  (Another steps up). Legs priced over 95% are left out, since they add almost nothing to the
+  payout. The legs need no value of their own: this is the slip people build by hand, not an edge.
+- **Kalshi's archive for rebounds, assists and threes** (46,000 more settled markets) and
+  `scripts/nba_steady_stack_backtest.py`, report in `docs/STEADY_STACK_BACKTEST.md`: the same
+  rule on every 2025-26 night across all four stats. Legs priced about 94 cents hit about 93% of
+  the time, so each one adds the cut again: nightly stacks returned +2% at 3 legs, -1% at 5,
+  -10% at 8, -20% at 10 and -33% at 15, every interval including zero. The style's note says so.
+
 ### Parlay keeps the prices you pick
 
 - The price source and model chosen on Parlay are remembered in the browser: they stay when you
