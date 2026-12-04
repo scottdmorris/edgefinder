@@ -4,6 +4,18 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Update prices works on Kalshi too
+
+- The **Update prices** button now shows on the Kalshi board. It fetches Kalshi's current
+  prices for every game still to start (free; no PropLine request) into
+  `data/kalshi_snapshots.csv`, the file the late snapshot already saves to. The PropLine and
+  Kalshi refreshes each wait 5 minutes on their own.
+- The Kalshi board now refreshes each leg from the newest saved Kalshi price for that exact
+  number. Before, a Kalshi leg only ever had its early-snapshot price, so a game whose early
+  snapshot was over 90 minutes old lost all its legs from suggestions (on 2026-12-04, every
+  76ers-Hawks leg). The late snapshot's prices now count as fresh too. Picks in the ledger are
+  not touched.
+
 ### Steady stack: likeliest legs first, looser caps
 
 - Steady stack still takes the legs most likely to hit (most of the last 20 games reached, then

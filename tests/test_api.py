@@ -663,6 +663,13 @@ def test_refresh_spends_one_propline_request_then_waits(client, monkeypatch):
     again = client.post("/api/refresh", json={})
     assert again.status_code == 429 and "try again" in again.json()["detail"]
     assert calls == [["e1"]]
+    # Kalshi is refreshed from Kalshi, free, with its own wait: the PropLine wait doesn't block it
+    monkeypatch.setattr(price_refresh, "refresh_kalshi",
+                        lambda events, now: {"fetched_at": now.isoformat(), "games": len(events),
+                                             "lines": 7, "rungs": 0, "requests_left": None})
+    kalshi = client.post("/api/refresh", json={"book": "kalshi"})
+    assert kalshi.status_code == 200 and kalshi.json()["lines"] == 7
+    assert calls == [["e1"]]
 
 
 def test_refresh_without_games_or_key_says_why(client, monkeypatch):

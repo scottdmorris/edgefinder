@@ -644,11 +644,12 @@ class TooSoon(Exception):
     """A refresh was asked for within REFRESH_EVERY of the last one."""
 
 
-def refresh_prices(date: str | None = None) -> dict:
-    """Refresh every pregame game's sportsbook prices from PropLine (one request), then drop
-    the cached boards so the next one reads them. Kalshi is not refreshed here."""
+def refresh_prices(date: str | None = None, book: str | None = None) -> dict:
+    """Refresh every pregame game's prices, then drop the cached boards so the next one reads
+    them: Kalshi's from Kalshi (free), any other book's from PropLine (one request)."""
     now = dt.datetime.now(dt.timezone.utc)
-    last = _last_refresh.get("at")
+    source = "kalshi" if book == "kalshi" else "propline"
+    last = _last_refresh.get(source)
     if last is not None and now - last < REFRESH_EVERY:
         wait = int((REFRESH_EVERY - (now - last)).total_seconds() // 60) + 1
         raise TooSoon(f"Prices were refreshed under {REFRESH_EVERY.seconds // 60} minutes ago; "
@@ -657,8 +658,9 @@ def refresh_prices(date: str | None = None) -> dict:
     events = price_refresh.pregame_events(load_ledger(), day, now)
     if not events:
         raise NotFound(f"no games still to start on {day}")
-    result = price_refresh.refresh(events, now)
-    _last_refresh["at"] = now
+    result = (price_refresh.refresh_kalshi(events, now) if source == "kalshi"
+              else price_refresh.refresh(events, now))
+    _last_refresh[source] = now
     clear_cache()
     return result
 

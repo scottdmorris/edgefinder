@@ -526,7 +526,7 @@ export const api = {
   board: (market: Market) => get<Board>('/api/board', market),
   ideas: (market: Market, style: string, game?: string) =>
     get<Idea[]>('/api/ideas', { ...market, style, game }),
-  refresh: (date?: string) => send<Refreshed>('/api/refresh', { date }),
+  refresh: (date?: string, book?: string) => send<Refreshed>('/api/refresh', { date, book }),
   slip: (market: Market, legs: number[], stake: number) =>
     send<SlipPrice>('/api/slip', { ...market, legs, stake }),
   live: () => get<GameCard[]>('/api/live'),

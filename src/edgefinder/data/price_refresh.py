@@ -5,7 +5,8 @@ go past the 90-minute price check before tip-off. PropLine returns every game's 
 and FanDuel's X+ rungs from every book in one request (1,000 a day on the free plan), so a
 refresh costs one request for the whole slate. The main lines are appended to PropLine's
 archive with the phase "refresh"; the X+ rungs, which that archive leaves out, go to their own
-file. Kalshi is not refreshed here: its prices come from Kalshi itself.
+file. Kalshi is refreshed separately (refresh_kalshi): its prices come from Kalshi itself,
+for free, into the same file the late snapshot saves them to.
 """
 
 import csv
@@ -16,6 +17,7 @@ from pathlib import Path
 import pandas as pd
 
 from . import propline
+from ..tracking import nba_kalshi_ledger
 
 PHASE = "refresh"
 MILESTONES_PATH = propline.DATA / "nba_propline_milestones.csv"
@@ -77,6 +79,17 @@ def refresh(events: list[dict], now: dt.datetime,
                     milestones_path or MILESTONES_PATH, MILESTONE_COLUMNS)
     return {"fetched_at": fetched_at, "games": len(events), "lines": lines, "rungs": rungs,
             "requests_left": left}
+
+
+def refresh_kalshi(events: list[dict], now: dt.datetime,
+                   fetch: Callable[[], list[dict]] = nba_kalshi_ledger.fetch_kalshi_rows,
+                   path: Path | None = None) -> dict:
+    """Save Kalshi's current prices for `events` (free; no PropLine request). The board reads
+    the newest saved price for each number. Picks in the ledger are not touched."""
+    fetched_at = now.isoformat()
+    lines = nba_kalshi_ledger.archive_closing(fetch(), events, fetched_at, path=path)
+    return {"fetched_at": fetched_at, "games": len(events), "lines": lines, "rungs": 0,
+            "requests_left": None}
 
 
 def load_milestones(path: Path | None = None) -> pd.DataFrame:

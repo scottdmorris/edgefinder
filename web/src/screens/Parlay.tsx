@@ -55,11 +55,11 @@ export function Parlay() {
   const [choosing, setChoosing] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [updateNote, setUpdateNote] = useState<string | null>(null)
-  // fresh sportsbook prices from PropLine for every game still to start: one request
-  const updatePrices = (date: string) => {
+  // fresh prices for every game still to start: Kalshi's from Kalshi, a sportsbook's from PropLine
+  const updatePrices = (date: string, book: string) => {
     setUpdating(true)
     setUpdateNote(null)
-    api.refresh(date)
+    api.refresh(date, book)
       .then((r) => {
         setUpdateNote(`Prices updated for ${r.games} game${r.games === 1 ? '' : 's'}${r.requests_left != null ? ` · ${r.requests_left} PropLine requests left today` : ''}.`)
         setRefresh((n) => n + 1)
@@ -122,13 +122,13 @@ export function Parlay() {
             {loading ? 'Refreshing…' : `Refresh · ${loadedAt ?? ''}`}
           </button>
         </div>
-        {board.book !== 'kalshi' && <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button type="button" disabled={updating} onClick={() => updatePrices(board.date)}
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button type="button" disabled={updating} onClick={() => updatePrices(board.date, board.book)}
             className="min-h-10 rounded-full border border-line px-4 text-xs font-semibold hover:border-line-strong">
             {updating ? 'Updating prices…' : 'Update prices'}
           </button>
-          <span role="status" className="text-xs text-muted">{updateNote ?? 'Fetches every game’s latest sportsbook prices (one PropLine request).'}</span>
-        </div>}
+          <span role="status" className="text-xs text-muted">{updateNote ?? (board.book === 'kalshi' ? 'Fetches every game’s latest Kalshi prices (free).' : 'Fetches every game’s latest sportsbook prices (one PropLine request).')}</span>
+        </div>
         {error && <p role="alert" className="mt-2 text-sm text-warn">Refresh failed: {error}. Showing the previous board.</p>}
 
         {/* what is being shown, in one row; "Change" opens the full choices */}

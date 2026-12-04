@@ -124,13 +124,15 @@ def _feed(call):
 
 class RefreshRequest(BaseModel):
     date: str | None = None
+    book: str | None = None
 
 
 @app.post("/api/refresh")
 def refresh(request: RefreshRequest) -> dict:
-    """Fresh sportsbook prices from PropLine for every game still to start (one request)."""
+    """Fresh prices for every game still to start: Kalshi's from Kalshi (free), a
+    sportsbook's from PropLine (one request)."""
     try:
-        return _guard(lambda: service.refresh_prices(request.date))
+        return _guard(lambda: service.refresh_prices(request.date, request.book))
     except service.TooSoon as error:
         raise HTTPException(status_code=429, detail=str(error)) from error
     except propline.PropLineError as error:

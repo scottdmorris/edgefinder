@@ -13,6 +13,8 @@ def no_real_propline(tmp_path, monkeypatch):
     monkeypatch.setattr(propline, "LINES_PATH", tmp_path / "nba_propline_lines.csv")
     from edgefinder.data import price_refresh
     monkeypatch.setattr(price_refresh, "MILESTONES_PATH", tmp_path / "nba_propline_milestones.csv")
+    from edgefinder.tracking import nba_kalshi_ledger
+    monkeypatch.setattr(nba_kalshi_ledger, "SNAPSHOT_PATH", tmp_path / "kalshi_snapshots.csv")
     from edgefinder.data import nba_game_lines, nba_moneylines
     monkeypatch.setattr(nba_moneylines, "MONEYLINES_PATH", tmp_path / "nba_moneylines.csv")
     monkeypatch.setattr(nba_game_lines, "LINES_PATH", tmp_path / "nba_game_lines.csv")

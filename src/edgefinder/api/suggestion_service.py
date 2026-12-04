@@ -8,8 +8,8 @@ from functools import cache
 import pandas as pd
 
 from ..betting.odds_math import american_to_decimal, devig_two_way, implied_prob
-from ..data import nba_props, price_refresh, propline
-from ..tracking import nba_paper, quote_evidence, suggested_record
+from ..data import kalshi, nba_props, price_refresh, propline
+from ..tracking import nba_kalshi_ledger, nba_paper, quote_evidence, suggested_record
 
 log = logging.getLogger(__name__)
 STYLE = "Higher hit rate"
@@ -58,6 +58,14 @@ def _with_propline(own: pd.DataFrame, book: str) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=fields)
 
 
+def _own_prices(own: pd.DataFrame, book: str) -> pd.DataFrame:
+    """The prices a board can refresh its legs from. Kalshi's are its saved quotes (the late
+    snapshot and Update prices), one per number, so they are matched on the number too."""
+    if book == kalshi.BOOK:
+        return nba_kalshi_ledger.load_snapshots()
+    return _with_propline(own, book)
+
+
 def _recorded_quotes(frame: pd.DataFrame, chosen: dict, *, alternate: bool = False) -> dict:
     """Each recorded bet's tip-off and the time its price was recorded, keyed by event, player,
     stat and number. The chosen model's own record comes first; rebounds, assists and threes are
@@ -87,7 +95,8 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
     own, other, other_name = price_sources(
         chosen["book"], nba_props.load_snapshots() if sportsbook else pd.DataFrame(),
         nba_props.load_book_snapshots() if sportsbook else pd.DataFrame())
-    own_by_player = _snapshots_by_player(_with_propline(own, chosen["book"]), "stat")
+    own_by_player = _snapshots_by_player(_own_prices(own, chosen["book"]), "stat")
+    per_number = chosen["book"] == kalshi.BOOK   # Kalshi lists many numbers for one player
     rungs_by_player = _snapshots_by_player(
         price_refresh.load_milestones() if chosen["book"] == propline.FANDUEL else pd.DataFrame(),
         "stat")
@@ -109,8 +118,11 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
         return None if current.empty else current.sort_values("fetched_at").iloc[-1]
 
     @cache
-    def latest_own(key: tuple[str, str, str], tip: str) -> pd.Series | None:
-        return newest(own_by_player(key), tip)
+    def latest_own(key: tuple[str, str, str], tip: str, line: float) -> pd.Series | None:
+        current = own_by_player(key)
+        if per_number and not current.empty:
+            current = current[current.line.astype(float) == line]
+        return newest(current, tip)
 
     @cache
     def latest_rung(key: tuple[str, str, str], line: float, tip: str) -> pd.Series | None:
@@ -141,7 +153,7 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
                     (probability * american_to_decimal(rung.over_odds) - 1) * 100]
                 stamp = rung.fetched_at
         if tip and not alternate:
-            latest = latest_own((event, row["Player"], row["stat_key"]), tip)
+            latest = latest_own((event, row["Player"], row["stat_key"]), tip, float(row["line"]))
             if latest is not None:
                 changed_number = float(latest.line) != float(row["line"])
                 field = "under_odds" if row["Side"] == "Under" else "over_odds"

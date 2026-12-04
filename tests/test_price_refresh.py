@@ -85,3 +85,29 @@ def test_a_refreshed_x_plus_rung_gets_its_new_price(monkeypatch):
     assert out.loc[902, "Odds"] == -400
     assert abs(out.loc[902, "Market %"] - 80.0) < 0.01
     assert "Price not checked in the last 90 minutes" not in out.loc[902, "quality"]["warnings"]
+
+
+def kalshi_row(threshold: int, yes: float, no: float) -> dict:
+    return {"is_liquid": True, "away": "MIL", "home": "BOS", "game_date": "2026-11-04",
+            "player": "Jaylen Brown", "stat": "points", "threshold": threshold,
+            "yes_ask": yes, "no_ask": no}
+
+
+def test_a_kalshi_refresh_is_free_and_counts_as_fresh_for_its_own_number(monkeypatch):
+    pool, ledger = table()
+    ledger = ledger.assign(book="kalshi")
+    chosen = CHOSEN | {"book": "kalshi"}
+    stale = ss.enrich(pool, chosen, ledger, pd.DataFrame(), history(), NOW)
+    brown = stale[(stale.player_id == 1) & (stale.Side == "Over")].index[0]
+    assert "Price not checked in the last 90 minutes" in stale.loc[brown, "quality"]["warnings"]
+
+    result = price_refresh.refresh_kalshi([EVENT], NOW - dt.timedelta(minutes=5),
+                                          fetch=lambda: [kalshi_row(25, 0.60, 0.42)])
+    assert result["lines"] == 1 and result["requests_left"] is None
+    # a newer price for another number on the same player must not replace this one
+    price_refresh.refresh_kalshi([EVENT], NOW - dt.timedelta(minutes=1),
+                                 fetch=lambda: [kalshi_row(30, 0.20, 0.82)])
+    fresh = ss.enrich(pool, chosen, ledger, pd.DataFrame(), history(), NOW)
+    assert fresh.loc[brown, "Odds"] == -150
+    assert "Price not checked in the last 90 minutes" not in fresh.loc[brown, "quality"]["warnings"]
+    assert "This number changed in the latest sportsbook snapshot" not in fresh.loc[brown, "quality"]["warnings"]
