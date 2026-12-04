@@ -236,6 +236,9 @@ Extra guardrails on "25+"-style bets, because the model's spread is fitted
 near the middle of the distribution and gets unreliable in the tails: the
 model must give the bet at least a 35% chance, and must sit within 15
 points of the market. Without these, long shots produced fake edges of 50%+.
+Since 2026-12-03 a Kalshi pick must also cost at least 35 cents: in the first
+27 nights, cheaper Kalshi picks lost 19% while dearer ones were about even
+([KALSHI_PICK_REVIEW.md](KALSHI_PICK_REVIEW.md)).
 
 ### Parlays
 Chances multiply, with one correction: two bets from the same game aren't

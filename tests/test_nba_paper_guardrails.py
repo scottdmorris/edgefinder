@@ -43,3 +43,19 @@ def test_an_under_pick_is_checked_on_the_under_s_own_chance():
     kalshi = row(23.0, 24.5, -120, 100, "kalshi")
     assert kalshi["pick_side"] == "under"
     assert 1 - kalshi["model_p_over"] >= nba_paper.MIN_MODEL_P
+
+
+def test_a_kalshi_pick_priced_under_35_cents_is_not_a_pick():
+    # over at +200 is 33 cents: the model rates it ~43% and the gap is inside 15 points, but
+    # live Kalshi picks under 35 cents lost about 19% (docs/KALSHI_PICK_REVIEW.md)
+    kalshi = row(24.0, 24.5, 200, -280, "kalshi")
+    assert kalshi["model_p_over"] >= nba_paper.MIN_MODEL_P
+    assert abs(kalshi["model_p_over"] - kalshi["fair_p_over"]) <= nba_paper.MAX_DISAGREEMENT
+    assert kalshi["pick_side"] is None
+
+
+def test_the_price_floor_is_kalshi_only_and_lets_35_cents_through():
+    assert row(24.0, 24.5, 200, -280, "fanduel")["pick_side"] == "over"
+    assert nba_paper.kalshi_price_ok(185)            # 35.1 cents
+    assert not nba_paper.kalshi_price_ok(190)        # 34.5 cents
+    assert nba_paper.kalshi_price_ok(-150)

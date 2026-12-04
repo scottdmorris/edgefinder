@@ -261,8 +261,8 @@ last hour before tip-off, and the intervals resample whole game nights.
   -15% for long shots), and a nightly three-leg slip of them won 74% of the
   time at an average cost of 77 cents.
 - **Stacking them doesn't change that.** Across points, rebounds, assists and
-  threes, stacks of steady legs came out about even at 3 legs and lost 10% to
-  33% at 8 to 15 legs ([docs/STEADY_STACK_BACKTEST.md](docs/STEADY_STACK_BACKTEST.md)).
+  threes, stacks of steady legs came out about even at 3 to 10 legs and lost
+  22% at 15 and 40% at 18 ([docs/STEADY_STACK_BACKTEST.md](docs/STEADY_STACK_BACKTEST.md)).
   The app's Steady stack style builds them anyway, labelled with that cost.
 
 So the models are a useful second opinion next to the market, and nothing here

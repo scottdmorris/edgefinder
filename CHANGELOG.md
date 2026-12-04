@@ -4,6 +4,29 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Steady stack: likeliest legs first, looser caps
+
+- Steady stack still takes the legs most likely to hit (most of the last 20 games reached, then
+  the safest price), but now allows up to three stats a player and eight legs a game, instead
+  of one a player and two a game. Same-player legs are priced with the measured same-player
+  correlations.
+- Why (`scripts/nba_steady_stack_backtest.py`): on last season's Kalshi markets the looser caps
+  came out about even at 8 and 10 legs (+1%, intervals -15% to +17% and -19% to +22%) where
+  the old caps lost 10% and 20%, because the stack keeps steadier legs instead of reaching for
+  weaker ones. 15 legs lost 22%, and 18 legs lost 40% (interval -69% to -8%), so the sizes stay
+  3, 5, 8, 10 and 15.
+
+### A 35-cent floor on Kalshi picks
+
+- From 2026-12-03 a Kalshi pick must cost at least 35 cents (`nba_paper.KALSHI_MIN_PRICE`),
+  next to Kalshi's existing guardrails. Earlier rows are untouched, so the record and its hash
+  chain are unchanged. Board stars follow the recorded picks, so they follow the floor too.
+- Why (`scripts/kalshi_pick_review.py`, `docs/KALSHI_PICK_REVIEW.md`): over the first 27 nights,
+  Kalshi points picks under 35 cents lost 19% (interval -31% to -6%), and 80% under 20 cents.
+  From 35 cents up they were about even. On its picks the model said about 58% where Kalshi said
+  48% and 49% happened: the model is overconfident exactly where it disagrees with the market.
+  The floor stops a clear loss. It does not create an edge.
+
 ### Update prices on demand
 
 - An **Update prices** button on Parlay (FanDuel and DraftKings boards) and `POST /api/refresh`

@@ -14,7 +14,7 @@ const MANY_LEGS = [LONG_SHOT, STEADY_STACK]
 const STYLE_NOTES: Record<string, string> = {
   'Higher hit rate': 'Higher hit rate uses at most two legs and seeks a 60%+ model estimate. That is a target to test, not a proven win rate.',
   [LONG_SHOT]: 'Long shot stacks 8 to 10 of the likeliest legs worth betting, at most two players a game, for a big payout. Every leg adds the book’s cut again: on last season’s markets slips like this lost money at real prices. It is tracked on paper in the Record tab. Kalshi usually has enough legs; FanDuel and DraftKings rarely do.',
-  [STEADY_STACK]: 'Steady stack piles up legs each player reached in 18+ of his last 20 games, at most two players a game: 3, 5, 8, 10 or 15 legs (Another steps up). These hit about as often as their price says, so each leg adds the cut again. On last season’s Kalshi markets, nightly stacks returned about +2% at 3 legs, −1% at 5, −10% at 8, −20% at 10 and −33% at 15, every one with an interval that includes zero. A convenience, not an edge.',
+  [STEADY_STACK]: 'Steady stack piles up the legs most likely to hit: numbers each player reached in 18+ of his last 20 games, up to three stats a player and eight legs a game: 3, 5, 8, 10 or 15 legs (Another steps up). These hit about as often as their price says, so each leg adds the cut again. On last season’s Kalshi markets, nightly stacks came out about even at 3 to 10 legs and lost 22% at 15 (40% at 18). A convenience, not an edge.',
 }
 
 export function SuggestedSlip({ ideas, legs, sameGame, styles, style, onStyle, inUse, onUse, started = false }: {
@@ -39,7 +39,7 @@ export function SuggestedSlip({ ideas, legs, sameGame, styles, style, onStyle, i
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg font-extrabold">Suggested slip</h2>
-          <div className="text-xs text-muted">{sameGame ? 'Same game' : MANY_LEGS.includes(style) ? `Up to two players a game${idea ? ` · ${idea.legs.length} legs` : ''}` : 'One leg per game'}{ideas && ideas.length > 1 && ` · ${(at % ideas.length) + 1} of ${ideas.length}`}</div>
+          <div className="text-xs text-muted">{sameGame ? 'Same game' : MANY_LEGS.includes(style) ? `${style === STEADY_STACK ? 'Up to eight legs a game' : 'Up to two players a game'}${idea ? ` · ${idea.legs.length} legs` : ''}` : 'One leg per game'}{ideas && ideas.length > 1 && ` · ${(at % ideas.length) + 1} of ${ideas.length}`}</div>
         </div>
         <div className="min-w-0 max-w-full">
           <Pills label="Betting style" options={styles.map((name) => ({ id: name, label: name }))}

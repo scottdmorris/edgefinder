@@ -503,16 +503,22 @@ def long_shot_slip(candidates: pd.DataFrame, legs: int = LONG_SHOT_LEGS,
 # every leg adds the cut again (docs/STEADY_STACK_BACKTEST.md): offered as a convenience, not an edge.
 STEADY_STACK = "Steady stack"
 STEADY_STACK_SIZES = (3, 5, 8, 10, 15)
-STEADY_STACK_PER_GAME = 2
+# the legs most likely to hit come first; the caps only stop one game or player taking over.
+# Looser caps (3 a player, 8 a game) beat 1 and 2 at 8 and 10 legs in the backtest: about even
+# instead of -10% to -20%, because the stack keeps steadier legs instead of reaching for weaker ones.
+STEADY_STACK_PER_PLAYER = 3
+STEADY_STACK_PER_GAME = 8
 
 
 def steady_stack_slips(ranked: pd.DataFrame, sizes: tuple[int, ...] = STEADY_STACK_SIZES,
-                       per_game: int = STEADY_STACK_PER_GAME) -> pd.DataFrame:
-    """One slip for each size that fits: the first legs of `ranked` (best first), one bet a
-    player and at most `per_game` a game, priced with the measured same-game correlations.
-    Same columns as suggest_parlays."""
+                       per_game: int = STEADY_STACK_PER_GAME,
+                       per_player: int = STEADY_STACK_PER_PLAYER) -> pd.DataFrame:
+    """One slip for each size that fits: the first legs of `ranked` (most likely first), one bet
+    a player and stat, at most `per_player` a player and `per_game` a game, priced with the
+    measured same-game and same-player correlations. Same columns as suggest_parlays."""
     columns = ["Slip", "Legs", "Chance %", "Pays", "EV %", "bets"]
-    usable = ranked.drop_duplicates("player_id")
+    usable = ranked.drop_duplicates(["player_id", "stat_key"])
+    usable = usable[usable.groupby("player_id").cumcount() < per_player]
     usable = usable[usable.groupby("event_id").cumcount() < per_game]
     slips = []
     for size in sizes:

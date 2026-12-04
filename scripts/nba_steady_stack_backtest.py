@@ -1,7 +1,7 @@
 """Steady stacks across points, rebounds, assists and threes on last season's Kalshi markets.
 
 The app's rule: legs reached in 90%+ of the player's last 20 games, priced 95% or less, steadiest
-then safest, one a player and two a game, bought each night at the ask plus Kalshi's fee per leg.
+then safest, one a player and stat, up to three a player and eight a game, bought each night at the ask plus Kalshi's fee per leg.
 Needs the archive from scripts/kalshi_history_download.py for each series. Results are in
 docs/STEADY_STACK_BACKTEST.md.
 
@@ -18,6 +18,7 @@ from edgefinder.data import kalshi_history as kh, nba_stats
 COLUMN = {"points": "pts", "rebounds": "reb", "assists": "ast", "threes": "fg3m"}
 SERIES = {"KXNBAPTS": "points", "KXNBAREB": "rebounds", "KXNBAAST": "assists", "KXNBA3PT": "threes"}
 only = sys.argv[1:]   # optional: limit to these series
+PER_PLAYER, PER_GAME = 3, 8   # the app's caps (nba_parlay.STEADY_STACK_PER_PLAYER / _PER_GAME)
 
 games = pd.concat([nba_stats.load_season(s, today=dt.date.today()) for s in bt.base.SEASONS], ignore_index=True)
 games = games.sort_values(["player_id", "game_date"]).reset_index(drop=True)
@@ -56,8 +57,9 @@ def run(pool, legs):
     for _, night in pool.groupby("game_date"):
         # Steady list rule: per player and stat, the highest number that qualifies
         night = night.sort_values("threshold", ascending=False).drop_duplicates(["player_id", "stat"])
-        night = night.sort_values(["recent_rate", "mid"], ascending=False).drop_duplicates("player_id")
-        night = night[night.groupby("game_id").cumcount() < 2]
+        night = night.sort_values(["recent_rate", "mid"], ascending=False)
+        night = night[night.groupby("player_id").cumcount() < PER_PLAYER]
+        night = night[night.groupby("game_id").cumcount() < PER_GAME]
         slip = night.head(legs)
         if len(slip) < legs:
             continue
@@ -75,7 +77,7 @@ def run(pool, legs):
 
 steady = frame[(frame["recent_rate"] >= 0.9) & (frame["mid"] <= 0.95)]
 for label, pool in [("all stats", steady)] + [(s, steady[steady["stat"] == s]) for s in steady["stat"].unique()]:
-    out = [r for n in (3, 5, 8, 10, 15, 20) if (r := run(pool, n))]
+    out = [r for n in (3, 5, 8, 10, 15, 18, 20) if (r := run(pool, n))]
     print(f"\n## {label} ({len(pool):,} steady markets)")
     if out:
         print(pd.DataFrame(out).to_string(index=False))

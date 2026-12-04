@@ -78,6 +78,16 @@ MAX_DISAGREEMENT = 0.15
 # These apply to ladder books (Kalshi), where every rung is priced and the long shots far out
 # on it are where the model's tail is weakest. FanDuel's main lines sit near 50% already.
 GUARDED_BOOKS = frozenset({"kalshi"})
+# From 2026-12-03, a Kalshi pick also has to cost at least 35 cents. On the first 27 nights,
+# Kalshi points picks under 35 cents lost 19% (interval -31% to -6%) while the model rated them
+# about 9 points above what happened; from 35 cents up they were about even
+# (docs/KALSHI_PICK_REVIEW.md). Rows recorded before then are left as they were.
+KALSHI_MIN_PRICE = 0.35
+
+
+def kalshi_price_ok(odds: float) -> bool:
+    """The side costs at least KALSHI_MIN_PRICE (Kalshi prices are kept as American odds)."""
+    return implied_prob(odds) >= KALSHI_MIN_PRICE - 1e-9
 
 
 def passes_guardrails(model_p: float, market_p: float) -> bool:
@@ -126,7 +136,7 @@ def build_ledger_rows(
         if is_pick and book in GUARDED_BOOKS:
             side_model = model_over if side == "over" else 1 - model_over
             side_market = fair_over if side == "over" else 1 - fair_over
-            is_pick = passes_guardrails(side_model, side_market)
+            is_pick = passes_guardrails(side_model, side_market) and kalshi_price_ok(odds)
         rows.append({column: None for column in COLUMNS} | {
             "recorded_at": recorded_at, "game_date": game_date,
             "event_id": event["event_id"], "commence_time": event["commence_time"],
