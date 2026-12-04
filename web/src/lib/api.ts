@@ -519,11 +519,14 @@ async function get<T>(path: string, params: Record<string, string | undefined> =
   return response.json() as Promise<T>
 }
 
+export type Refreshed = { fetched_at: string; games: number; lines: number; rungs: number; requests_left: number | null }
+
 export const api = {
   health: () => get<Health>('/api/health'),
   board: (market: Market) => get<Board>('/api/board', market),
   ideas: (market: Market, style: string, game?: string) =>
     get<Idea[]>('/api/ideas', { ...market, style, game }),
+  refresh: (date?: string) => send<Refreshed>('/api/refresh', { date }),
   slip: (market: Market, legs: number[], stake: number) =>
     send<SlipPrice>('/api/slip', { ...market, legs, stake }),
   live: () => get<GameCard[]>('/api/live'),

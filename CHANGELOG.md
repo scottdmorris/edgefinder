@@ -4,6 +4,19 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Update prices on demand
+
+- An **Update prices** button on Parlay (FanDuel and DraftKings boards) and `POST /api/refresh`
+  (`data/price_refresh.py`): one PropLine request archives every game still to start, every
+  book's main lines for all four stats and FanDuel's X+ rungs (to their own file,
+  `nba_propline_milestones.csv`), at most once every 5 minutes. Kalshi is not refreshed here.
+- The board's price check now reads those prices: main lines for every stat from PropLine
+  (before, only FanDuel points from The Odds API), and X+ rungs from the new file, with the
+  market chance and value recomputed from the new price. A leg refreshed within 90 minutes
+  passes the check, so Steady stacks fill in on demand.
+- On 2026-12-03 one request refreshed 3 games (5,038 main lines and 1,631 X+ rungs) and the
+  FanDuel board went from no Steady stack to 3 and 5-leg stacks.
+
 ### Tip-off times for every stat and X+ rung
 
 - Rebounds, assists and threes legs, and their X+ rungs, showed "Game has started or its start

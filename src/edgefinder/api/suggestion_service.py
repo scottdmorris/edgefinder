@@ -8,7 +8,7 @@ from functools import cache
 import pandas as pd
 
 from ..betting.odds_math import american_to_decimal, devig_two_way, implied_prob
-from ..data import nba_props
+from ..data import nba_props, price_refresh, propline
 from ..tracking import nba_paper, quote_evidence, suggested_record
 
 log = logging.getLogger(__name__)
@@ -40,10 +40,22 @@ def _group_lookup(frame: pd.DataFrame, *keys: str) -> Callable[[Hashable], pd.Da
     return lookup
 
 
-def _snapshots_by_player(frame: pd.DataFrame) -> Callable[[Hashable], pd.DataFrame]:
+def _snapshots_by_player(frame: pd.DataFrame, *extra: str) -> Callable[[Hashable], pd.DataFrame]:
     if not frame.empty:
         frame = frame.assign(event_id=frame.event_id.astype(str))
-    return _group_lookup(frame, "event_id", "player")
+    return _group_lookup(frame, "event_id", "player", *extra)
+
+
+def _with_propline(own: pd.DataFrame, book: str) -> pd.DataFrame:
+    """A sportsbook's refreshed main lines for every stat: The Odds API's (points only) and
+    PropLine's (all four stats, from the scheduled snapshot or an on-demand refresh)."""
+    if book not in nba_paper.SPORTSBOOKS:
+        return own
+    lines = propline.load_snapshots(books=(book,))
+    fields = ["event_id", "player", "stat", "line", "over_odds", "under_odds", "fetched_at"]
+    frames = [f[fields] for f in (own.assign(stat="points") if not own.empty else own, lines)
+              if not f.empty]
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=fields)
 
 
 def _recorded_quotes(frame: pd.DataFrame, chosen: dict, *, alternate: bool = False) -> dict:
@@ -75,7 +87,10 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
     own, other, other_name = price_sources(
         chosen["book"], nba_props.load_snapshots() if sportsbook else pd.DataFrame(),
         nba_props.load_book_snapshots() if sportsbook else pd.DataFrame())
-    own_by_player = _snapshots_by_player(own)
+    own_by_player = _snapshots_by_player(_with_propline(own, chosen["book"]), "stat")
+    rungs_by_player = _snapshots_by_player(
+        price_refresh.load_milestones() if chosen["book"] == propline.FANDUEL else pd.DataFrame(),
+        "stat")
     other_by_player = _snapshots_by_player(other)
     history = _group_lookup(games, "player_id")
 
@@ -86,14 +101,21 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
     alt_quotes = _recorded_quotes(alt, chosen, alternate=True)
     now_stamp = pd.Timestamp(now)
 
-    @cache
-    def latest_own(key: tuple[str, str], tip: str) -> pd.Series | None:
-        current = own_by_player(key)
+    def newest(current: pd.DataFrame, tip: str) -> pd.Series | None:
         if current.empty:
             return None
         times = pd.to_datetime(current.fetched_at, utc=True, errors="coerce")
         current = current[(times <= now_stamp) & (times < pd.Timestamp(tip))]
         return None if current.empty else current.sort_values("fetched_at").iloc[-1]
+
+    @cache
+    def latest_own(key: tuple[str, str, str], tip: str) -> pd.Series | None:
+        return newest(own_by_player(key), tip)
+
+    @cache
+    def latest_rung(key: tuple[str, str, str], line: float, tip: str) -> pd.Series | None:
+        rungs = rungs_by_player(key)
+        return newest(rungs[rungs.line.astype(float) == line] if not rungs.empty else rungs, tip)
 
     qualities, comparisons, tips = [], [], []
     for index, row in out.iterrows():
@@ -108,8 +130,18 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
         # Main sportsbook prices may have been refreshed since the model's early snapshot.
         changed_number = False
         incomplete_price = False
-        if tip and not alternate and row["stat_key"] == "points":
-            latest = latest_own(player_key, tip)
+        if tip and alternate:
+            rung = latest_rung((event, row["Player"], row["stat_key"]), float(row["line"]), tip)
+            if rung is not None and pd.notna(rung.over_odds):
+                market = implied_prob(float(rung.over_odds))
+                probability = (nba_paper.MODEL_WEIGHT * float(row["Model %"]) / 100
+                               + (1 - nba_paper.MODEL_WEIGHT) * market)
+                out.loc[index, ["Odds", "Market %", "prob", "Blended %", "Leg EV %"]] = [
+                    float(rung.over_odds), market * 100, probability, probability * 100,
+                    (probability * american_to_decimal(rung.over_odds) - 1) * 100]
+                stamp = rung.fetched_at
+        if tip and not alternate:
+            latest = latest_own((event, row["Player"], row["stat_key"]), tip)
             if latest is not None:
                 changed_number = float(latest.line) != float(row["line"])
                 field = "under_odds" if row["Side"] == "Under" else "over_odds"

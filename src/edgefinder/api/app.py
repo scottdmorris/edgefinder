@@ -3,7 +3,8 @@
 Run with:  .venv\\Scripts\\uvicorn edgefinder.api.app:app --app-dir src --port 8000
 
 Routes read what the scheduled jobs recorded; none spends Odds API requests or writes model
-picks to the ledger. Suggested slips returned to visitors have a separate paper archive. When web/dist exists (after `npm run build` in web/), the same server also
+picks to the ledger. The one exception to "read only" is POST /api/refresh, which spends one
+PropLine request (at most every 5 minutes) to archive fresh sportsbook prices. Suggested slips returned to visitors have a separate paper archive. When web/dist exists (after `npm run build` in web/), the same server also
 serves the app itself at "/", so one address works on a PC or a phone.
 """
 
@@ -19,7 +20,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from ..data import nba_live
+from ..data import nba_live, propline
 from . import ev, live, players, record, review, service, showcase, teams
 
 WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
@@ -118,6 +119,21 @@ def _feed(call):
     try:
         return _guard(call)
     except nba_live.LiveDataError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+class RefreshRequest(BaseModel):
+    date: str | None = None
+
+
+@app.post("/api/refresh")
+def refresh(request: RefreshRequest) -> dict:
+    """Fresh sportsbook prices from PropLine for every game still to start (one request)."""
+    try:
+        return _guard(lambda: service.refresh_prices(request.date))
+    except service.TooSoon as error:
+        raise HTTPException(status_code=429, detail=str(error)) from error
+    except propline.PropLineError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
 
 

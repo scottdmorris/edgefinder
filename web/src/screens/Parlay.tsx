@@ -53,6 +53,20 @@ export function Parlay() {
   const [loading, setLoading] = useState(false)
   const [loadedAt, setLoadedAt] = useState<string | null>(null)
   const [choosing, setChoosing] = useState(false)
+  const [updating, setUpdating] = useState(false)
+  const [updateNote, setUpdateNote] = useState<string | null>(null)
+  // fresh sportsbook prices from PropLine for every game still to start: one request
+  const updatePrices = (date: string) => {
+    setUpdating(true)
+    setUpdateNote(null)
+    api.refresh(date)
+      .then((r) => {
+        setUpdateNote(`Prices updated for ${r.games} game${r.games === 1 ? '' : 's'}${r.requests_left != null ? ` · ${r.requests_left} PropLine requests left today` : ''}.`)
+        setRefresh((n) => n + 1)
+      })
+      .catch((e: Error) => setUpdateNote(`Couldn't update prices: ${e.message}`))
+      .finally(() => setUpdating(false))
+  }
 
   useEffect(() => {
     let live = true
@@ -108,6 +122,13 @@ export function Parlay() {
             {loading ? 'Refreshing…' : `Refresh · ${loadedAt ?? ''}`}
           </button>
         </div>
+        {board.book !== 'kalshi' && <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button type="button" disabled={updating} onClick={() => updatePrices(board.date)}
+            className="min-h-10 rounded-full border border-line px-4 text-xs font-semibold hover:border-line-strong">
+            {updating ? 'Updating prices…' : 'Update prices'}
+          </button>
+          <span role="status" className="text-xs text-muted">{updateNote ?? 'Fetches every game’s latest sportsbook prices (one PropLine request).'}</span>
+        </div>}
         {error && <p role="alert" className="mt-2 text-sm text-warn">Refresh failed: {error}. Showing the previous board.</p>}
 
         {/* what is being shown, in one row; "Change" opens the full choices */}

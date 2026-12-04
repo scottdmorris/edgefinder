@@ -19,7 +19,7 @@ from threading import Lock, Thread
 import pandas as pd
 
 from ..betting import correlated, odds_math
-from ..data import job_health, nba_live, nba_moneylines, nba_players, nba_stats, propline
+from ..data import job_health, nba_live, nba_moneylines, nba_players, nba_stats, price_refresh, propline
 from ..data.nba_snapshot_plan import EASTERN, tip_date
 from ..models import nba_stat_model
 from ..tracking import (ev_log, ev_screen, nba_alt, nba_alt_stats, nba_paper, nba_parlay, nba_view,
@@ -634,6 +634,33 @@ def price_slip(date: str | None, book: str | None, model: str | None, leg_ids: l
         "total_return": _num(outcomes["total_return"], 2),
         "expected": _num(outcomes["expected_profit"], 2),
     }
+
+
+REFRESH_EVERY = dt.timedelta(minutes=5)   # at most 288 PropLine requests a day, of 1,000
+_last_refresh: dict[str, dt.datetime] = {}
+
+
+class TooSoon(Exception):
+    """A refresh was asked for within REFRESH_EVERY of the last one."""
+
+
+def refresh_prices(date: str | None = None) -> dict:
+    """Refresh every pregame game's sportsbook prices from PropLine (one request), then drop
+    the cached boards so the next one reads them. Kalshi is not refreshed here."""
+    now = dt.datetime.now(dt.timezone.utc)
+    last = _last_refresh.get("at")
+    if last is not None and now - last < REFRESH_EVERY:
+        wait = int((REFRESH_EVERY - (now - last)).total_seconds() // 60) + 1
+        raise TooSoon(f"Prices were refreshed under {REFRESH_EVERY.seconds // 60} minutes ago; "
+                      f"try again in {wait} minute{'s' if wait != 1 else ''}.")
+    day = date or today().isoformat()
+    events = price_refresh.pregame_events(load_ledger(), day, now)
+    if not events:
+        raise NotFound(f"no games still to start on {day}")
+    result = price_refresh.refresh(events, now)
+    _last_refresh["at"] = now
+    clear_cache()
+    return result
 
 
 def health() -> dict:

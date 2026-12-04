@@ -641,3 +641,40 @@ def test_hashed_assets_are_cached_for_good_and_big_answers_are_compressed(client
         assert "immutable" in response.headers["cache-control"]
     board = client.get("/api/board", headers={"Accept-Encoding": "gzip"})
     assert board.headers.get("content-encoding") == "gzip"
+
+
+# ---- on-demand price refresh ------------------------------------------------------------------------
+
+def test_refresh_spends_one_propline_request_then_waits(client, monkeypatch):
+    from edgefinder.data import price_refresh
+    calls = []
+
+    def fake_refresh(events, now):
+        calls.append([e["event_id"] for e in events])
+        return {"fetched_at": now.isoformat(), "games": len(events), "lines": 4, "rungs": 2,
+                "requests_left": 900}
+    monkeypatch.setattr(price_refresh, "refresh", fake_refresh)
+    monkeypatch.setattr(service, "_last_refresh", {})
+    monkeypatch.setattr(service, "today", lambda: __import__("datetime").date(2026, 11, 4))
+    monkeypatch.setattr(price_refresh, "pregame_events",
+                        lambda ledger, day, now: [{"event_id": "e1"}] if day == DAY else [])
+    first = client.post("/api/refresh", json={})
+    assert first.status_code == 200 and first.json()["requests_left"] == 900
+    again = client.post("/api/refresh", json={})
+    assert again.status_code == 429 and "try again" in again.json()["detail"]
+    assert calls == [["e1"]]
+
+
+def test_refresh_without_games_or_key_says_why(client, monkeypatch):
+    from edgefinder.data import price_refresh, propline
+    monkeypatch.setattr(service, "_last_refresh", {})
+    monkeypatch.setattr(price_refresh, "pregame_events", lambda ledger, day, now: [])
+    assert client.post("/api/refresh", json={"date": DAY}).status_code == 404
+
+    monkeypatch.setattr(price_refresh, "pregame_events", lambda ledger, day, now: [{"event_id": "e1"}])
+
+    def no_key(events, now):
+        raise propline.PropLineError("No PropLine key configured")
+    monkeypatch.setattr(price_refresh, "refresh", no_key)
+    response = client.post("/api/refresh", json={"date": DAY})
+    assert response.status_code == 503 and "No PropLine key" in response.json()["detail"]
