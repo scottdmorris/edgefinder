@@ -5,6 +5,8 @@ export type QuoteQuality = {
   eligible: boolean; warnings: string[]; history_games: number; recent_hit_pct: number | null
   historical_low: number | null; historical_high: number | null; price_at: string | null
   price_age_minutes: number | null; injuries: string
+  /** tonight's injury-report status ("OUT", "DAY-TO-DAY"…), null when not listed */
+  injury?: string | null
 }
 export type BookComparison = { book: string; line: number; odds: number; fetched_at: string;
   stale: boolean; same_line: boolean; better_payout: boolean }
@@ -47,6 +49,8 @@ export type Leg = {
   price_edge?: number | null
   fair_pct?: number | null
   average: { season: number | null; last10: number | null } | null
+  /** how often this exact bet won in the player's last games */
+  recent?: { hits: number; games: number } | null
 }
 
 export type Gap = {
@@ -285,6 +289,7 @@ export type RecordData = {
   miss_report?: MissReportRow[]
   spread_trial?: SpreadTrialData
   suggestions?: { offered: SuggestionFacts; experiment: SuggestionFacts; long_shot?: SuggestionFacts;
+    steady?: (SuggestionFacts & { id: string; book: string; legs: number })[];
     long_shot_previous?: SuggestionFacts | null; long_shot_protocol?: { id: string }
     long_shot_previous_protocol?: { id: string } | null;
     protocol: { id: string; review_after_slips: number; review_after_game_days: number } }

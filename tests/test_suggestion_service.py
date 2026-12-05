@@ -122,3 +122,29 @@ def test_rebounds_and_x_plus_rungs_get_their_tip_off_from_whichever_ledger_recor
     assert out.loc[902, "tip"] == first.commence_time
     for leg in (901, 902):
         assert "Game has started or its start time is unavailable" not in out.loc[leg, "quality"]["warnings"]
+
+
+def test_injury_report_blocks_out_players_and_flags_day_to_day(monkeypatch):
+    from edgefinder.data import nba_injuries
+    monkeypatch.setattr(ss.nba_props, 'load_snapshots', snapshots)
+    monkeypatch.setattr(ss.nba_props, 'load_book_snapshots', pd.DataFrame)
+    pool, ledger = table()
+    unknown = ss.enrich(pool, CHOSEN, ledger, pd.DataFrame(), history(), NOW)
+    brown = unknown[(unknown.player_id == 1) & (unknown.Side == 'Over')].index[0]
+    assert unknown.loc[brown, 'quality']['injuries'] == 'Injury report unavailable right now'
+
+    clear = ss.enrich(pool, CHOSEN, ledger, pd.DataFrame(), history(), NOW, injuries={})
+    assert clear.loc[brown, 'quality']['injury'] is None and clear.loc[brown, 'quality']['eligible']
+
+    out = nba_injuries.Injury('Jaylen Brown', 'BOS', 'Out', 'knee')
+    hurt = ss.enrich(pool, CHOSEN, ledger, pd.DataFrame(), history(), NOW,
+                     injuries=nba_injuries.status_by_name([out]))
+    quality = hurt.loc[brown, 'quality']
+    assert quality['injury'] == 'OUT' and not quality['eligible'] and 'knee' in quality['injuries']
+
+    maybe = nba_injuries.Injury('Jaylen Brown', 'BOS', 'Day-To-Day', '')
+    flagged = ss.enrich(pool, CHOSEN, ledger, pd.DataFrame(), history(), NOW,
+                        injuries=nba_injuries.status_by_name([maybe]))
+    quality = flagged.loc[brown, 'quality']
+    assert quality['injury'] == 'DAY-TO-DAY' and quality['eligible']
+    assert 'Listed DAY-TO-DAY on the injury report' in quality['warnings']

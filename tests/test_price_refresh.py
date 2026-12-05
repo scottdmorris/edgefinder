@@ -111,3 +111,10 @@ def test_a_kalshi_refresh_is_free_and_counts_as_fresh_for_its_own_number(monkeyp
     assert fresh.loc[brown, "Odds"] == -150
     assert "Price not checked in the last 90 minutes" not in fresh.loc[brown, "quality"]["warnings"]
     assert "This number changed in the latest sportsbook snapshot" not in fresh.loc[brown, "quality"]["warnings"]
+
+
+def test_the_scheduled_job_refreshes_kalshi_for_games_tipping_within_four_hours():
+    def at(hours: float) -> dict:
+        return {"event_id": str(hours), "commence_time": (NOW + dt.timedelta(hours=hours)).isoformat()}
+    chosen = price_refresh.kalshi_auto_events([at(-0.5), at(1), at(3.9), at(5)], NOW)
+    assert [e["event_id"] for e in chosen] == ["1", "3.9"]

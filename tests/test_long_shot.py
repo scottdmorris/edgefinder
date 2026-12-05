@@ -79,7 +79,7 @@ def test_long_shot_revision_records_separately_from_the_saved_trial():
     assert current and current != previous
     record = sr.summary()
     assert record["long_shot"]["offered"] == record["long_shot_previous"]["offered"] == 1
-    assert record["long_shot_protocol"]["id"] == "long-shot-v3"
+    assert record["long_shot_protocol"]["id"] == "long-shot-v4"
     assert record["long_shot_previous_protocol"]["id"] == "long-shot-v1"
 
 
@@ -106,7 +106,7 @@ def test_the_kalshi_long_shot_offer_goes_to_its_trial(monkeypatch):
     assert seen == [sr.LONG_SHOT_EXPERIMENT["id"], False]
 
 
-def test_nightly_capture_runs_both_trials_even_when_one_fails(monkeypatch):
+def test_nightly_capture_runs_every_trial_even_when_one_fails(monkeypatch):
     from edgefinder.api import service
     calls = []
 
@@ -116,7 +116,8 @@ def test_nightly_capture_runs_both_trials_even_when_one_fails(monkeypatch):
             raise RuntimeError("board failed")
     monkeypatch.setattr(service, "ideas", ideas)
     ss.capture_nightly()
-    assert calls == [("fanduel", "context-v2", "Higher hit rate"), ("kalshi", "context-v2", "Long shot")]
+    assert calls == [("fanduel", "context-v2", "Higher hit rate"), ("kalshi", "context-v2", "Long shot"),
+                     ("kalshi", "context-v2", "Steady stack"), ("fanduel", "context-v2", "Steady stack")]
 
 
 def test_the_api_builds_a_long_shot_but_not_for_one_game(monkeypatch):

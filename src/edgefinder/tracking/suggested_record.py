@@ -37,9 +37,24 @@ LONG_SHOT_V1 = {"id": "long-shot-v1", "model": "context-v2", "book": "kalshi",
 LONG_SHOT_V2 = LONG_SHOT_V1 | {"id": "long-shot-v2"}
 # v3: the same rules, restarted on 2026-12-01 after the app's slip code changed (starred legs
 # first, cached evidence): any change to the recipe files closes a trial to new offers.
-LONG_SHOT_EXPERIMENT = LONG_SHOT_V1 | {"id": "long-shot-v3"}
-LONG_SHOT_PREVIOUS = (LONG_SHOT_V2, LONG_SHOT_V1)     # newest first; the latest with offers is shown
-EXPERIMENTS = {spec["id"]: spec for spec in (EXPERIMENT, LONG_SHOT_EXPERIMENT)}
+LONG_SHOT_V3 = LONG_SHOT_V1 | {"id": "long-shot-v3"}
+# v4: the same rules, restarted on 2026-12-05 after injuries, Kalshi price refreshes and the
+# learned blend changed the board's evidence.
+LONG_SHOT_EXPERIMENT = LONG_SHOT_V1 | {"id": "long-shot-v4"}
+LONG_SHOT_PREVIOUS = (LONG_SHOT_V3, LONG_SHOT_V2, LONG_SHOT_V1)   # newest first; the latest with offers is shown
+# Steady stacks, one trial per book and size: the first stack of that size each day. Last
+# season's Kalshi markets said about even up to 10 legs (docs/STEADY_STACK_BACKTEST.md); this
+# records whether that holds live, on Kalshi and on FanDuel.
+STEADY_STACK_TRACKED = (3, 5, 8, 10)
+STEADY_STACK_TRIALS = {
+    (book, size): {"id": f"steady-{book}-{size}-v1", "model": "context-v2", "book": book,
+                   "style": "Steady stack", "legs": size, "first_qualifying_slip_per_day": True,
+                   "review_after_game_days": 60,
+                   "success": "flat-unit return compared with the price's own estimate",
+                   "fees": "before fees; product of the leg prices"}
+    for book in ("kalshi", "fanduel") for size in STEADY_STACK_TRACKED}
+EXPERIMENTS = {spec["id"]: spec for spec in
+               (EXPERIMENT, LONG_SHOT_EXPERIMENT, *STEADY_STACK_TRIALS.values())}
 
 
 @contextmanager
@@ -62,6 +77,7 @@ def freeze_protocol(db: sqlite3.Connection, spec: dict | None = None) -> None:
     spec = spec or EXPERIMENT
     recipe_files = [Path(__file__).with_name("nba_parlay.py"),
                     Path(__file__).parents[1] / "models" / "recalibration.json",
+                    Path(__file__).parents[1] / "models" / "blend_weights.json",
                     Path(__file__).with_name("quote_evidence.py"),
                     Path(__file__).parents[1] / "api" / "suggestion_service.py",
                     Path(__file__).parents[1] / "api" / "service.py",
@@ -83,6 +99,8 @@ def _qualifies(payload: dict, spec: dict) -> bool:
             and payload.get("style") == spec["style"] and not payload.get("game")
             and all(leg.get("evidence", {}).get("eligible") for leg in legs)):
         return False
+    if spec["style"] == "Steady stack":
+        return len(legs) == spec["legs"]
     if spec is LONG_SHOT_EXPERIMENT:
         per_game = max((sum(leg["event_id"] == other["event_id"] for other in legs) for leg in legs), default=0)
         return (spec["min_legs"] <= len(legs) <= spec["max_legs"] and per_game <= spec["max_per_game"]
@@ -165,7 +183,10 @@ def summary(path: Path | None = None) -> dict:
         legacy, legacy_protocol = next(
             ((facts, spec) for facts, spec in (_trial(db, rows, s) for s in LONG_SHOT_PREVIOUS)
              if facts["offered"]), (facts([]), None))
+        steady = [{"id": spec["id"], "book": book, "legs": size, **_trial(db, rows, spec)[0]}
+                  for (book, size), spec in STEADY_STACK_TRIALS.items()]
     return {"offered": facts(rows), "experiment": trial, "protocol": trial_protocol,
+            "steady": steady,
             "long_shot": long_shot, "long_shot_protocol": long_shot_protocol,
             "long_shot_previous": legacy if legacy["offered"] else None,
             "long_shot_previous_protocol": legacy_protocol if legacy["offered"] else None}

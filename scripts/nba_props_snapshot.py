@@ -42,7 +42,7 @@ from edgefinder.api.suggestion_service import capture_nightly  # noqa: E402
 
 from edgefinder.data import (  # noqa: E402
     job_health, nba_game_lines, nba_injuries, nba_moneylines, nba_players, nba_props,
-    nba_snapshot_plan, nba_stats, propline)
+    nba_snapshot_plan, nba_stats, price_refresh, propline)
 from edgefinder.models import (  # noqa: E402
     nba_context_points, nba_context_v2, nba_minutes_points, nba_points, nba_stat_model)
 from edgefinder.tracking import (  # noqa: E402
@@ -289,6 +289,17 @@ def archive_kalshi_closing(events: list[dict]) -> None:
         log.exception("Kalshi closing snapshot failed; the FanDuel snapshot is unaffected")
 
 
+def refresh_kalshi_prices(events: list[dict], now: dt.datetime) -> None:
+    """Kalshi's current prices for games tipping off within a few hours, every run, so the
+    board's Kalshi legs stay fresh without anyone pressing Update prices. Free; nothing it
+    raises may fail the run."""
+    try:
+        saved = price_refresh.refresh_kalshi(events, now)["lines"]
+        log.info("Kalshi prices refreshed for %d game(s): %d lines", len(events), saved)
+    except Exception:
+        log.exception("Kalshi price refresh failed; the snapshot is unaffected")
+
+
 def backfill_models(models: Models, now: dt.datetime, dry_run: bool) -> None:
     """Price archived early snapshots with models that haven't yet. Only
     games that haven't tipped off: projections use games through last
@@ -519,6 +530,9 @@ def main() -> None:
         sys.exit(1)
     tasks = nba_snapshot_plan.plan_snapshots(events, nba_props.load_snapshots(), now)
     kalshi_only = plan_kalshi_only(events, now)
+    soon = price_refresh.kalshi_auto_events(events, now)
+    if soon and not args.dry_run:
+        refresh_kalshi_prices(soon, now)
     if not tasks and not kalshi_only:
         log.info("Nothing due right now.")
         job_health.record("snapshot", job_health.NOTHING_DUE)

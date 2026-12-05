@@ -92,6 +92,19 @@ def refresh_kalshi(events: list[dict], now: dt.datetime,
             "requests_left": None}
 
 
+KALSHI_AUTO_LEAD = dt.timedelta(hours=4)
+
+
+def kalshi_auto_events(events: list[dict], now: dt.datetime,
+                       lead: dt.timedelta = KALSHI_AUTO_LEAD) -> list[dict]:
+    """Tonight's games the scheduled job refreshes Kalshi prices for on every run: those
+    tipping off within `lead` and not yet started. Free, so no budget applies; a run every 30
+    minutes keeps the board's Kalshi prices inside the 90-minute check."""
+    def tip(event: dict) -> dt.datetime:
+        return dt.datetime.fromisoformat(str(event["commence_time"]).replace("Z", "+00:00"))
+    return [e for e in events if dt.timedelta(0) < tip(e) - now <= lead]
+
+
 def load_milestones(path: Path | None = None) -> pd.DataFrame:
     path = path or MILESTONES_PATH
     if not path.exists():

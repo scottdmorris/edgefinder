@@ -152,3 +152,19 @@ it('wraps the complete player and bet details instead of truncating essential te
   expect(screen.getByText(player).className).toContain('break-words')
   expect(screen.getByText(`${bet} · A @ B`).className).toContain('break-words')
 })
+
+it('flags the weakest leg, shows each leg’s recent record and injury, and checks the book’s own quote', async () => {
+  const leg = (id: number, chance: number, extra: Partial<Leg> = {}) =>
+    [id, { id, player: `P${id}`, bet: '10+ points', game_short: 'A @ B', odds: -500, photo: '/p.png', chance_pct: chance, ...extra } as Leg] as [number, Leg]
+  const many = new Map([leg(1, 90, { recent: { hits: 19, games: 20 } }), leg(2, 80, { quality: { injury: 'DAY-TO-DAY' } as Leg['quality'] }), leg(3, 88)])
+  vi.mocked(api.slip).mockResolvedValue({ legs: 3, to_win: 5, total_return: 15, chance_pct: 63 })
+  render(<SlipPanel {...props} legs={[1, 2, 3]} legsById={many} />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(151) })
+  const aside = within(screen.getAllByRole('complementary')[0])
+  expect(aside.getAllByText('WEAKEST LEG')).toHaveLength(1)
+  expect(aside.getByText('P2').parentElement!.textContent).toContain('WEAKEST LEG')
+  expect(aside.getByText('19/20')).toBeTruthy()
+  expect(aside.getByText('DAY-TO-DAY')).toBeTruthy()
+  fireEvent.change(aside.getByLabelText(/Check Kalshi’s quote/), { target: { value: '20' } })
+  expect(aside.getByRole('status').textContent).toMatch(/implies 50\.0%.*63\.0%.*\+26% expected per \$1/)
+})

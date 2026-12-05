@@ -86,3 +86,17 @@ def test_reordered_legs_are_the_same_offer_not_an_extra_win_opportunity():
     first = sr.archive(payload, NOW)
     assert sr.archive(payload | {"legs": list(reversed(payload["legs"]))}, NOW) == first
     assert sr.summary()["offered"]["offered"] == 1
+
+
+def test_steady_stack_trials_take_one_stack_per_book_size_and_day():
+    spec = sr.STEADY_STACK_TRIALS[("kalshi", 3)]
+    trial = offer(model="context-v2", book="kalshi", style="Steady stack")
+    trial["legs"] = [dict(trial["legs"][0], player_id=p, event_id=f"e{p}", evidence={"eligible": True})
+                     for p in (1, 2, 3)]
+    assert sr.archive(trial, NOW, experiment=spec["id"]) is not None
+    two_legs = trial | {"legs": trial["legs"][:2]}           # the 3-leg trial needs exactly 3
+    assert sr.archive(two_legs, NOW, experiment=spec["id"]) is None
+    stale = trial | {"legs": [dict(leg, evidence={"eligible": False}) for leg in trial["legs"]]}
+    assert sr.archive(stale, NOW, experiment=spec["id"]) is None
+    steady = {row["id"]: row for row in sr.summary()["steady"]}
+    assert steady[spec["id"]]["offered"] == 1 and steady["steady-fanduel-3-v1"]["offered"] == 0

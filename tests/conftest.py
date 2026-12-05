@@ -13,6 +13,10 @@ def no_real_propline(tmp_path, monkeypatch):
     monkeypatch.setattr(propline, "LINES_PATH", tmp_path / "nba_propline_lines.csv")
     from edgefinder.data import price_refresh
     monkeypatch.setattr(price_refresh, "MILESTONES_PATH", tmp_path / "nba_propline_milestones.csv")
+    from edgefinder.tracking import nba_paper
+    monkeypatch.setattr(nba_paper, "BLEND_WEIGHTS_PATH", tmp_path / "blend_weights.json")  # 30% unless a test fits one
+    from edgefinder.api import service
+    monkeypatch.setattr(service, "injury_report", dict)   # boards never call ESPN in tests
     from edgefinder.tracking import nba_kalshi_ledger
     monkeypatch.setattr(nba_kalshi_ledger, "SNAPSHOT_PATH", tmp_path / "kalshi_snapshots.csv")
     from edgefinder.data import nba_game_lines, nba_moneylines

@@ -4,6 +4,31 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Injuries, honest chances, Kalshi kept fresh, and a better Parlay slip
+
+- **Injury report on every leg.** The board reads ESPN's injury report (cached 10 minutes).
+  A player listed out or doubtful can't be suggested; any other listing (day-to-day,
+  questionable) is a warning, shows as a badge, and keeps him out of Steady stacks and Long
+  shots. When the report can't be read, legs say so instead of claiming he is fine.
+- **The board's chances use a learned blend** (`scripts/fit_blend_weights.py`,
+  `models/blend_weights.json`): one model weight per book and stat, fitted on the settled
+  record. It came out 0 for every Kalshi and FanDuel stat and 0.10 for DraftKings points, so
+  the board now shows the market's chance and stars a model pick only when 2% value survives
+  that. The recorded picks keep the fixed 30% so the record still tests one rule.
+- **Kalshi prices refresh on every scheduled run** (every 30 minutes) for games tipping off
+  within 4 hours. Free.
+- **Steady stacks are tracked on paper**: the first 3, 5, 8 and 10-leg stack each day on
+  Kalshi and on FanDuel, with their own table on the Record tab.
+- **Long shot trial restarted as v4**: the changes above changed the code its rules are frozen
+  to, so v3 (last offer 2026-12-02) closed to new offers.
+- **Parlay**: every prop shows how often that exact bet won in the player's last 20 games
+  (green at 18+). The slip shows each leg's chance and recent record, badges injuries, flags
+  the weakest leg, and can check the book's own quote: type the payout Kalshi or the
+  sportsbook shows and it says what that implies next to our estimate. (Kalshi's combo quotes
+  need a signed-in request, so the app can't fetch them itself.)
+- Tested and not adopted: counting only games a player played most of his minutes in did not
+  pick steadier legs (docs/STEADY_STACK_BACKTEST.md).
+
 ### Update prices works on Kalshi too
 
 - The **Update prices** button now shows on the Kalshi board. It fetches Kalshi's current

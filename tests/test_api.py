@@ -685,3 +685,15 @@ def test_refresh_without_games_or_key_says_why(client, monkeypatch):
     monkeypatch.setattr(price_refresh, "refresh", no_key)
     response = client.post("/api/refresh", json={"date": DAY})
     assert response.status_code == 503 and "No PropLine key" in response.json()["detail"]
+
+
+def test_each_leg_carries_its_own_last_20_record():
+    games = pd.DataFrame({"player_id": 7, "pts": [10, 20, 30, 12], "game_date": pd.date_range("2026-10-01", periods=4)})
+    recent = {7: games}
+    over = pd.Series({"player_id": 7, "stat_key": "points", "line": 11.5, "Side": "Over"})
+    under = over.copy(); under["Side"] = "Under"
+    rung = over.copy(); rung["Side"], rung["line"] = "20+", 19.5
+    assert service.recent_record(over, recent) == {"hits": 3, "games": 4}
+    assert service.recent_record(under, recent) == {"hits": 1, "games": 4}
+    assert service.recent_record(rung, recent) == {"hits": 2, "games": 4}
+    assert service.recent_record(over, {}) is None

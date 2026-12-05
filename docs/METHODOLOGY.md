@@ -53,6 +53,13 @@ removed, is its own estimate of the same chance. We blend **30% model, 70%
 market** (the raw models are overconfident) and calculate expected value:
 chance × payout − 1. A bet needs at least +2% to count as a pick.
 
+The recorded picks keep that fixed 30% so the record tests one rule. The board
+uses a weight learned from the settled record for each book and stat
+(`scripts/fit_blend_weights.py`, saved in `models/blend_weights.json`), and stars
+a model pick only while that blend still finds 2%. Fitted on 2026-12-04 over 28
+nights, the best weight was 0 for every Kalshi and FanDuel stat (90% intervals
+reaching at most 0.35) and 0.10 for DraftKings points.
+
 **5. Keep score.** Picks are recorded before the game and graded after it.
 The test that matters: does the model's accuracy (Brier score) beat the
 market's on the same lines?

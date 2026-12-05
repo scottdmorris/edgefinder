@@ -18,6 +18,7 @@ in the pick's favour.
 
 import csv
 import datetime as dt
+import json
 import shutil
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -35,7 +36,30 @@ from . import closing, ledger_commit, pick_chain
 from ..models.nba_points import MODEL_DISPERSION, MODEL_VERSION
 
 LEDGER_PATH = Path(__file__).resolve().parents[3] / "data" / "nba_paper_log.csv"
-MODEL_WEIGHT = 0.30       # same market anchoring as the MLB board
+MODEL_WEIGHT = 0.30       # the fallback: same market anchoring as the MLB board
+# Learned from the live record by scripts/fit_blend_weights.py: how much of each book's and
+# stat's chance should come from the model, for what the board shows. Missing pairs use
+# MODEL_WEIGHT. The ledgers keep MODEL_WEIGHT, so the published record tests one fixed rule.
+BLEND_WEIGHTS_PATH = Path(__file__).resolve().parents[1] / "models" / "blend_weights.json"
+_blend_cache: dict[Path, tuple[float, dict]] = {}
+
+
+def blend_weights() -> dict[str, float]:
+    """{"book|stat": weight} from the fitted file, re-read when it changes; {} without one."""
+    path = BLEND_WEIGHTS_PATH
+    if not path.exists():
+        return {}
+    stamp = path.stat().st_mtime
+    cached = _blend_cache.get(path)
+    if cached is None or cached[0] != stamp:
+        cached = (stamp, {k: float(v) for k, v in json.loads(path.read_text(encoding="utf-8"))["weights"].items()})
+        _blend_cache[path] = cached
+    return cached[1]
+
+
+def model_weight(book: str, stat: str) -> float:
+    """The model's share of the blended chance for this book and stat."""
+    return blend_weights().get(f"{book}|{stat}", MODEL_WEIGHT)
 MIN_EV_TO_RECORD = 0.02
 
 COLUMNS = [
@@ -127,6 +151,7 @@ def build_ledger_rows(
             continue
         fair_over, _ = devig_two_way(implied_prob(over_odds), implied_prob(under_odds))
         model_over = float(negbin.over_prob(point, prediction["mean"], dispersion))
+        # the ledger keeps its pre-registered 30%: the record tests that rule unchanged
         blend_over = MODEL_WEIGHT * model_over + (1 - MODEL_WEIGHT) * fair_over
         ev_over = ev_per_unit(blend_over, american_to_decimal(over_odds))
         ev_under = ev_per_unit(1 - blend_over, american_to_decimal(under_odds))

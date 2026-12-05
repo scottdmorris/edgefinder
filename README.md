@@ -184,8 +184,12 @@ The full explanation, with a worked example and the limits, is in
   depends on the size of the projection: a 6-point projection is far noisier,
   relative to its size, than a 25-point one. That change improved the log score
   about five times as much as the changes to the projection itself.
-- **Chances are blended** 30% model and 70% the market's devigged price, because
-  the raw model is overconfident and a parlay multiplies overconfidence.
+- **Chances are blended** 30% model and 70% the market's devigged price in the
+  recorded picks, because the raw model is overconfident and a parlay multiplies
+  overconfidence. What the board shows uses a weight learned from the live record
+  for each book and stat (`scripts/fit_blend_weights.py`). As of 2026-12-04 that
+  weight is 0 almost everywhere: the model adds nothing to the market's own price,
+  so the board's chances are the market's and stars are rare.
 - **The test** is whether a model's accuracy beats the market's own number on
   the same lines, and whether the price moves its way after a pick
   (closing-line value). Nothing is claimed before the record says so.

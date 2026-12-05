@@ -57,6 +57,17 @@ export function Record() {
             <p>Hit rate {facts.hit_pct == null ? '—' : `${facts.hit_pct}%`} · return {facts.roi_pct == null ? '—' : `${facts.roi_pct}%`} · {facts.units.toFixed(2)} units</p>
           </div>
         })}
+        {data.suggestions.steady && data.suggestions.steady.some((s) => s.offered > 0) && <div className="mt-2 rounded-2xl border border-line p-4">
+          <h3 className="font-bold">Steady stack trials</h3>
+          <div className="mt-1 overflow-x-auto"><table className="w-full text-sm tabular-nums">
+            <thead><tr className="text-left text-xs text-muted"><th className="py-1 pr-3">Book</th><th className="pr-3">Legs</th><th className="pr-3">Won–lost</th><th className="pr-3">Pending</th><th className="pr-3">Hit rate</th><th>Return</th></tr></thead>
+            <tbody>{data.suggestions.steady.filter((s) => s.offered > 0).map((s) => (
+              <tr key={s.id} className="border-t border-line"><td className="py-1 pr-3 capitalize">{s.book === 'fanduel' ? 'FanDuel' : 'Kalshi'}</td><td className="pr-3">{s.legs}</td>
+                <td className="pr-3">{s.wins}–{s.losses}</td><td className="pr-3">{s.pending}</td>
+                <td className="pr-3">{s.hit_pct == null ? '—' : `${s.hit_pct}%`}</td><td>{s.roi_pct == null ? '—' : `${s.roi_pct}%`}</td></tr>))}</tbody>
+          </table></div>
+          <p className="mt-1 text-xs text-muted">The first 3, 5, 8 and 10-leg Steady stack each day, before tip-off. Last season these came out about even up to 10 legs on Kalshi; this records whether that holds live.</p>
+        </div>}
         <p className="mt-2 text-xs text-muted">Offers are unique suggestions returned by the app, not clicks or real wagers. Suggestions can share legs. Trial {data.suggestions.protocol.id}: first qualifying two-leg FanDuel slip each day, Context v2, different games. Review after {data.suggestions.protocol.review_after_slips} graded slips across at least {data.suggestions.protocol.review_after_game_days} game days. No profitability claim before that review. Payouts are simulated, before fees.
           {data.suggestions.long_shot && ' Long shot trial: the first qualifying 8–10-leg Kalshi slip each day, Context v2, at most two players a game. On last season’s markets slips like this lost money at real prices, so this records whether that holds, not an edge.'}</p>
       </Section>}

@@ -79,3 +79,17 @@ export function Empty({ title, hint }: { title: string; hint?: string }) {
     </div>
   )
 }
+
+/** "19/20": how often this exact bet won in the player's last games; green at 90%+. */
+export function RecentRecord({ recent }: { recent?: { hits: number; games: number } | null }) {
+  if (!recent || recent.games === 0) return null
+  const steady = recent.hits / recent.games >= 0.9
+  return <span title={`Won in ${recent.hits} of his last ${recent.games} games`}
+    className={steady ? 'font-bold text-good' : ''}>L{recent.games} <b className={steady ? '' : 'text-text'}>{recent.hits}/{recent.games}</b></span>
+}
+
+/** Tonight's injury-report status, e.g. OUT or DAY-TO-DAY. */
+export function InjuryBadge({ status }: { status?: string | null }) {
+  if (!status) return null
+  return <span className={`ml-1.5 inline-block rounded px-1 align-middle text-[10px] font-black ${status === 'OUT' ? 'bg-bad/20 text-bad' : 'bg-warn/20 text-warn'}`}>{status}</span>
+}

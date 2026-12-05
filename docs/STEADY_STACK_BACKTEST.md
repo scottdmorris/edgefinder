@@ -89,6 +89,19 @@ to read.)
 So the Steady stack is offered as the slip people build by hand, made faster and labelled
 with what it costs, at 3, 5, 8, 10 and 15 legs. It is not offered as an edge.
 
+## Does leaving out short games help?
+
+A player who left a game early, or sat in a blowout, misses his number for a reason that
+says little about tonight. Counting only games where he played at least 60% of his usual
+minutes (with at least 15 such games in his last 20) was tested the same way:
+
+| Rule | Qualifying legs | Hit | Price | 3 legs | 5 legs | 8 legs | 10 legs |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Last 20 games | 4,197 | 89.1% | 90.2¢ | +4% | -0% | +1% | +1% |
+| Full-minute games only | 4,090 | 88.8% | 90.1¢ | +1% | +1% | +1% | +2% |
+
+No better: the legs it picks hit no more often, so the app keeps the plain last-20 rule.
+
 ## Limits
 
 - **Single legs only.** Kalshi prices its own multi-leg combos separately. These slips are

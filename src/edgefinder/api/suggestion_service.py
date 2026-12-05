@@ -8,7 +8,7 @@ from functools import cache
 import pandas as pd
 
 from ..betting.odds_math import american_to_decimal, devig_two_way, implied_prob
-from ..data import kalshi, nba_props, price_refresh, propline
+from ..data import kalshi, nba_injuries, nba_players, nba_props, price_refresh, propline
 from ..tracking import nba_kalshi_ledger, nba_paper, quote_evidence, suggested_record
 
 log = logging.getLogger(__name__)
@@ -88,8 +88,29 @@ def _recorded_quotes(frame: pd.DataFrame, chosen: dict, *, alternate: bool = Fal
     return quotes
 
 
+def injury_note(quality: dict, player: str,
+                injuries: dict[str, nba_injuries.Injury] | None) -> None:
+    """Tonight's injury report on a leg. Out or doubtful blocks it; any other listing
+    (day-to-day, questionable) is a warning and keeps the leg out of many-leg stacks.
+    `injuries` is None when the report could not be read."""
+    if injuries is None:
+        quality["injury"], quality["injuries"] = None, "Injury report unavailable right now"
+        return
+    listed = injuries.get(nba_players.normalize_name(player))
+    if listed is None:
+        quality["injury"], quality["injuries"] = None, "Not on tonight's injury report"
+        return
+    label = nba_injuries.label(listed)
+    quality["injury"] = label
+    quality["injuries"] = f"Injury report: {label}" + (f" ({listed.detail})" if listed.detail else "")
+    quality["warnings"].append(f"Listed {label} on the injury report")
+    if listed.is_out:
+        quality["eligible"] = False
+
+
 def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.DataFrame,
-           games: pd.DataFrame, now: dt.datetime) -> pd.DataFrame:
+           games: pd.DataFrame, now: dt.datetime,
+           injuries: dict[str, nba_injuries.Injury] | None = None) -> pd.DataFrame:
     out = table.copy()
     sportsbook = chosen["book"] in nba_paper.SPORTSBOOKS
     own, other, other_name = price_sources(
@@ -139,6 +160,7 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
         else:
             quote = main_quotes.get((event, player_id, row["stat_key"], float(row["line"])))
         tip, stamp = quote if quote is not None else (None, None)
+        weight = nba_paper.model_weight(chosen["book"], row["stat_key"])
         # Main sportsbook prices may have been refreshed since the model's early snapshot.
         changed_number = False
         incomplete_price = False
@@ -146,8 +168,7 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
             rung = latest_rung((event, row["Player"], row["stat_key"]), float(row["line"]), tip)
             if rung is not None and pd.notna(rung.over_odds):
                 market = implied_prob(float(rung.over_odds))
-                probability = (nba_paper.MODEL_WEIGHT * float(row["Model %"]) / 100
-                               + (1 - nba_paper.MODEL_WEIGHT) * market)
+                probability = (weight * float(row["Model %"]) / 100 + (1 - weight) * market)
                 out.loc[index, ["Odds", "Market %", "prob", "Blended %", "Leg EV %"]] = [
                     float(rung.over_odds), market * 100, probability, probability * 100,
                     (probability * american_to_decimal(rung.over_odds) - 1) * 100]
@@ -161,8 +182,7 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
                     if pd.notna(latest.over_odds) and pd.notna(latest.under_odds):
                         fair_over = devig_two_way(implied_prob(latest.over_odds), implied_prob(latest.under_odds))[0]
                         market = 1 - fair_over if row["Side"] == "Under" else fair_over
-                        probability = (nba_paper.MODEL_WEIGHT * float(row["Model %"]) / 100
-                                       + (1 - nba_paper.MODEL_WEIGHT) * market)
+                        probability = (weight * float(row["Model %"]) / 100 + (1 - weight) * market)
                         out.at[index, "Market %"] = market * 100
                         out.at[index, "prob"] = probability
                         out.at[index, "Blended %"] = probability * 100
@@ -174,6 +194,7 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
                     stamp = latest.fetched_at
         quality = quote_evidence.assess(row.to_dict() | {"date": chosen["date"]}, history(player_id), stamp, now,
                                         prior(player_id))
+        injury_note(quality, row["Player"], injuries)
         if incomplete_price:
             quality["warnings"].append("Two-sided market price unavailable")
             quality["eligible"] = False
@@ -211,6 +232,9 @@ def archive_idea(chosen: dict, style: str, game: str | None, table: pd.DataFrame
     if (style == long_shot["style"] and not game and chosen["book"] == long_shot["book"]
             and chosen["model"] == long_shot["model"]):
         trial = long_shot["id"]
+    steady = suggested_record.STEADY_STACK_TRIALS.get((chosen["book"], len(legs)))
+    if (steady and style == steady["style"] and not game and chosen["model"] == steady["model"]):
+        trial = steady["id"]
     try:
         return suggested_record.archive(payload, now, experiment=trial)
     except (OSError, ValueError, sqlite3.Error):
@@ -224,7 +248,9 @@ def capture_nightly() -> None:
     service.clear_cache()
     long_shot = suggested_record.LONG_SHOT_EXPERIMENT
     for name, book, model, style in (("higher-hit", "fanduel", "context-v2", STYLE),
-                                     ("long-shot", long_shot["book"], long_shot["model"], long_shot["style"])):
+                                     ("long-shot", long_shot["book"], long_shot["model"], long_shot["style"]),
+                                     ("steady-kalshi", "kalshi", "context-v2", "Steady stack"),
+                                     ("steady-fanduel", "fanduel", "context-v2", "Steady stack")):
         try:                                   # one trial failing never stops the other
             service.ideas(service.today().isoformat(), book, model, style)
         except (service.NotFound, ValueError):

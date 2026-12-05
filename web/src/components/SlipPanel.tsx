@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, type Leg, type Market, type SlipPrice } from '../lib/api'
 import { american, money } from '../lib/ladder'
-import { Photo } from './ui'
+import { InjuryBadge, Photo, RecentRecord } from './ui'
 
 // The slip. On a wide screen it sits beside the props and stays in view; on a phone it is a bar
 // along the bottom that opens into a sheet. Its numbers come from the API (the same maths as the
@@ -17,6 +17,7 @@ export function SlipPanel({ market, legs, legsById, onRemove, onClear, onPriced,
   revision?: number
 }) {
   const [stake, setStake] = useState(10)
+  const [quoted, setQuoted] = useState('')   // the book's own total return for this slip, typed in
   const [priced, setPrice] = useState<{ key: string; value: SlipPrice } | null>(null)
   const [failed, setError] = useState<{ key: string; message: string } | null>(null)
   const [sheet, setSheet] = useState(false)
@@ -65,6 +66,18 @@ export function SlipPanel({ market, legs, legsById, onRemove, onClear, onPriced,
   const price = legs.length && priced?.key === quoteKey ? priced.value : null
   const error = legs.length && failed?.key === quoteKey ? failed.message : null
 
+  // the leg least likely to hit: the first one to swap for a steadier leg
+  const weakestId = legs.reduce<number | null>((low, id) => {
+    const chance = legsById.get(id)?.chance_pct
+    const best = low == null ? undefined : legsById.get(low)?.chance_pct
+    return chance != null && (best == null || chance < best) ? id : low
+  }, null)
+  // the book's own quote for this slip: what it implies next to our estimate
+  const pays = Number(quoted)
+  const quote = price?.chance_pct != null && stake > 0 && pays > stake
+    ? { implied: (100 * stake) / pays, value: (price.chance_pct / 100) * (pays / stake) - 1 } : null
+  const bookName = market.book === 'kalshi' ? 'Kalshi' : market.book === 'draftkings' ? 'DraftKings' : 'FanDuel'
+
   const body = (surface: 'desktop' | 'mobile') => (
     <div>
       <div className="mb-3 flex items-center justify-between">
@@ -81,12 +94,18 @@ export function SlipPanel({ market, legs, legsById, onRemove, onClear, onPriced,
           <div className="divide-y divide-line border-y border-line">
             {legs.map((id) => {
               const leg = legsById.get(id)!
+              const weakest = legs.length >= 3 && id === weakestId
               return (
                 <div key={id} className="flex items-center gap-2 py-3">
                   <Photo src={leg.photo} size={30} />
                   <div className="min-w-0 flex-1">
-                    <div className="break-words text-sm font-bold">{leg.player}</div>
+                    <div className="break-words text-sm font-bold">{leg.player}<InjuryBadge status={leg.quality?.injury} /></div>
                     <div className="break-words text-xs text-muted">{leg.bet} · {leg.game_short}</div>
+                    <div className="text-xs tabular-nums text-muted">
+                      {leg.chance_pct != null && <span>{leg.chance_pct.toFixed(0)}% to hit</span>}
+                      {leg.recent && <> · <RecentRecord recent={leg.recent} /></>}
+                      {weakest && <span className="ml-1.5 rounded bg-warn/20 px-1 text-[10px] font-black text-warn">WEAKEST LEG</span>}
+                    </div>
                   </div>
                   <span className="shrink-0 text-sm font-bold">{american(leg.odds)}</span>
                   <button type="button" aria-label={`Remove ${leg.player}`} onClick={() => onRemove(id)}
@@ -115,6 +134,21 @@ export function SlipPanel({ market, legs, legsById, onRemove, onClear, onPriced,
                 <Fact label="Total return" value={money(price.total_return)} />
               </div>
               <p className="mt-3 text-xs text-muted">Recorded-price estimate · Before fees</p>
+              {legs.length > 1 && <div className="mt-3 rounded-xl border border-line p-3">
+                <label htmlFor={`${fieldId}-${surface}-quote`} className="text-xs font-semibold">Check {bookName}’s quote: ${stake} pays</label>
+                <div className="mt-1.5 flex items-center rounded-full border border-line bg-raised px-4">
+                  <span className="text-muted">$</span>
+                  <input id={`${fieldId}-${surface}-quote`} type="number" inputMode="decimal" min={0} step="0.01" value={quoted}
+                    placeholder="total return it shows" onChange={(e) => setQuoted(e.target.value)}
+                    className="min-h-10 w-full bg-transparent px-2 text-sm font-bold outline-none" />
+                </div>
+                {quote && <p role="status" className="mt-2 text-xs">
+                  {bookName}’s quote implies <b>{quote.implied.toFixed(1)}%</b>; our estimate is <b>{price.chance_pct?.toFixed(1)}%</b>.{' '}
+                  <span className={quote.value > 0 ? 'font-bold text-good' : 'font-bold text-bad'}>
+                    {quote.value >= 0 ? '+' : ''}{(100 * quote.value).toFixed(0)}% expected per $1</span>{' '}
+                  by our estimate, before fees. Our leg chances lean on the market, so treat a gap as a reason to check, not an edge.
+                </p>}
+              </div>}
               <details className="mt-2 text-xs text-muted"><summary className="cursor-pointer py-1">Calculation details</summary>
                 <div className="mt-2 grid grid-cols-2 gap-3">
                   <Fact label="Fair price" value={price.fair_american !== undefined ? american(price.fair_american) : '–'} />

@@ -18,7 +18,7 @@ from ..betting.odds_math import american_to_decimal
 from ..data import nba_players
 from ..models import nba_recalibration, nba_stat_model
 from .nba_alt import MAX_DISAGREEMENT, MIN_MODEL_P, bettable
-from .nba_paper import MODEL_WEIGHT
+from .nba_paper import MODEL_WEIGHT, model_weight
 
 STAT = "points"           # the default stat
 BOOK = "fanduel"          # the default price source
@@ -293,6 +293,8 @@ def candidate_legs(ledger: pd.DataFrame, alt_ledger: pd.DataFrame, game_date: st
     if not rows:
         return pd.DataFrame(columns=COLUMNS)
     table = pd.DataFrame(rows)
+    weight = model_weight(book, stat)      # the learned share for this book and stat
+    table["prob"] = (weight * table["Model %"] + (1 - weight) * table["Market %"]) / 100.0
     table["Blended %"] = table["prob"] * 100.0
     table["Leg EV %"] = [
         ev_per_unit(p, american_to_decimal(o)) * 100.0

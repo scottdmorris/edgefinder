@@ -1,0 +1,90 @@
+{
+  "fitted_at": "2026-12-04",
+  "fallback": 0.3,
+  "through": "2026-12-03",
+  "weights": {
+    "draftkings|points": 0.1,
+    "fanduel|assists": 0.0,
+    "fanduel|points": 0.0,
+    "fanduel|rebounds": 0.0,
+    "fanduel|threes": 0.0,
+    "kalshi|assists": 0.0,
+    "kalshi|points": 0.0,
+    "kalshi|rebounds": 0.0,
+    "kalshi|threes": 0.0
+  },
+  "detail": {
+    "draftkings|points": {
+      "rows": 5424,
+      "nights": 17,
+      "interval_90": [
+        0.0,
+        0.25
+      ]
+    },
+    "fanduel|assists": {
+      "rows": 558,
+      "nights": 10,
+      "interval_90": [
+        0.0,
+        0.3
+      ]
+    },
+    "fanduel|points": {
+      "rows": 8462,
+      "nights": 29,
+      "interval_90": [
+        0.0,
+        0.1
+      ]
+    },
+    "fanduel|rebounds": {
+      "rows": 819,
+      "nights": 10,
+      "interval_90": [
+        0.0,
+        0.15
+      ]
+    },
+    "fanduel|threes": {
+      "rows": 670,
+      "nights": 10,
+      "interval_90": [
+        0.0,
+        0.35
+      ]
+    },
+    "kalshi|assists": {
+      "rows": 2860,
+      "nights": 28,
+      "interval_90": [
+        0.0,
+        0.1
+      ]
+    },
+    "kalshi|points": {
+      "rows": 18532,
+      "nights": 28,
+      "interval_90": [
+        0.0,
+        0.1
+      ]
+    },
+    "kalshi|rebounds": {
+      "rows": 3160,
+      "nights": 28,
+      "interval_90": [
+        0.0,
+        0.05
+      ]
+    },
+    "kalshi|threes": {
+      "rows": 3630,
+      "nights": 28,
+      "interval_90": [
+        0.0,
+        0.05
+      ]
+    }
+  }
+}

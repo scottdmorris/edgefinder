@@ -19,7 +19,7 @@ from threading import Lock, Thread
 import pandas as pd
 
 from ..betting import correlated, odds_math
-from ..data import job_health, nba_live, nba_moneylines, nba_players, nba_stats, price_refresh, propline
+from ..data import job_health, nba_injuries, nba_live, nba_moneylines, nba_players, nba_stats, price_refresh, propline
 from ..data.nba_snapshot_plan import EASTERN, tip_date
 from ..models import nba_stat_model
 from ..tracking import (ev_log, ev_screen, nba_alt, nba_alt_stats, nba_paper, nba_parlay, nba_view,
@@ -311,19 +311,58 @@ def candidate_rows(date: str | None, book: str | None, model: str | None) -> tup
     return table, {"date": date, "book": book, "model": model, "found": found}
 
 
+INJURY_SECONDS = 600
+
+
+def injury_report() -> dict | None:
+    """Tonight's injury report by normalised player name; None when it can't be read (a leg
+    then says so instead of claiming the player is fine)."""
+    try:
+        listed = cached(("injuries",), nba_injuries.fetch_injuries, INJURY_SECONDS)
+    except nba_injuries.InjuryDataError:
+        return None
+    return nba_injuries.status_by_name(listed)
+
+
 def candidates(date: str | None, book: str | None, model: str | None) -> tuple[pd.DataFrame, dict]:
     table, chosen = candidate_rows(date, book, model)
 
     def build() -> pd.DataFrame:
         enriched = suggestion_service.enrich(table, {k: chosen[k] for k in ("date", "book", "model")},
                                              load_ledger(), _all_x_plus(), load_games(),
-                                             dt.datetime.now(dt.timezone.utc))
+                                             dt.datetime.now(dt.timezone.utc), injury_report())
         # Model / Price / Both: the price screen's flag for this very side at this book, if any
         return signals.tag(enriched, price_flags(chosen["date"]), chosen["book"])
     return cached(("enriched", chosen["date"], chosen["book"], chosen["model"]), build), chosen
 
 
-def _leg(index: int, row: pd.Series, averages: dict, teams: dict[int, str], date: str) -> dict:
+def recent_games(date: str) -> dict[int, pd.DataFrame]:
+    """Each player's last STEADY_GAMES games before `date`, for the per-leg recent record."""
+    def build() -> dict[int, pd.DataFrame]:
+        games = load_games()
+        if games.empty:
+            return {}
+        before = games[games["game_date"] < pd.Timestamp(date)].sort_values("game_date")
+        return {int(pid): rows.tail(STEADY_GAMES) for pid, rows in before.groupby("player_id")}
+    return cached(("recent", date), build)
+
+
+def recent_record(row: pd.Series, recent: dict[int, pd.DataFrame]) -> dict | None:
+    """How often this exact bet would have won in the player's last games: {"hits", "games"}.
+    An over or X+ wins above the line, an under below it."""
+    last = recent.get(int(row["player_id"]))
+    if last is None or last.empty:
+        return None
+    values = last[nba_stat_model.STATS[row["stat_key"]].column].dropna()
+    if values.empty:
+        return None
+    line = float(row["line"])
+    won = values < line if row["Side"] == "Under" else values > line
+    return {"hits": int(won.sum()), "games": int(len(values))}
+
+
+def _leg(index: int, row: pd.Series, averages: dict, teams: dict[int, str], date: str,
+         recent: dict[int, pd.DataFrame] | None = None) -> dict:
     stat = row["stat_key"]
     pair = averages.get(int(row["player_id"]), {}).get(nba_stat_model.STATS[stat].column)
     return {
@@ -338,13 +377,15 @@ def _leg(index: int, row: pd.Series, averages: dict, teams: dict[int, str], date
         "chance_pct": _num(row["Blended %"], 1), "ev_pct": _num(row["Leg EV %"], 1),
         "projection": _num(row.get("projection"), 1),
         "projection_model": model_short(row.get("projection_model", "")),
-        # the chosen model's own tracked pick on this prop: the bets its published record counts
-        "pick": bool(row.get("model_pick", False)),
+        # the chosen model's tracked pick, starred only while the board's own estimate (the
+        # learned blend, nba_paper.model_weight) still finds 2%+ value in it
+        "pick": bool(row.get("model_pick", False)) and _worth_it(row["Leg EV %"]),
         # how the leg is suggested: "both" (model and price agree), "price", "model" or None
         "signal": row.get("signal") if isinstance(row.get("signal"), str) else None,
         "price_edge": _num(row.get("price_edge"), 1), "fair_pct": _num(row.get("fair_pct"), 1),
         "average": None if pair is None else {"season": _num(pair[0], 1),
                                               "last10": _num(pair[1], 1)},
+        "recent": recent_record(row, recent) if recent else None,
     }
 
 
@@ -391,7 +432,8 @@ def _board(date: str, book: str, model: str) -> dict:
     found = chosen["found"]
     averages = _averages()
     teams = _teams()
-    legs = [_leg(i, row, averages, teams, chosen["date"]) for i, row in table.iterrows()]
+    recent = recent_games(chosen["date"])
+    legs = [_leg(i, row, averages, teams, chosen["date"], recent) for i, row in table.iterrows()]
     games = _games(table, chosen["book"])
     gaps = gaps_for(chosen["date"], chosen["book"], table)
     return {
@@ -558,7 +600,10 @@ def ideas(date: str | None, book: str | None, model: str | None, style: str,
     if pool.empty:
         return []
     if style in (suggestion_service.STYLE, nba_parlay.LONG_SHOT, nba_parlay.STEADY_STACK):
-        pool = pool[pool["quality"].map(lambda q: q["eligible"])]
+        pool = pool.loc[pool["quality"].map(lambda q: q["eligible"]).astype(bool)]
+    if style in (nba_parlay.LONG_SHOT, nba_parlay.STEADY_STACK):
+        # one player who sits sinks the whole stack: anyone on the injury report is left out
+        pool = pool.loc[pool["quality"].map(lambda q: not q.get("injury")).astype(bool)]
 
     def search(legs: pd.DataFrame) -> pd.DataFrame:
         if style == nba_parlay.STEADY_STACK:   # many legs across games; not built for one game
@@ -608,7 +653,14 @@ def starred_mask(table: pd.DataFrame) -> pd.Series:
     signal = table["signal"] if "signal" in table.columns else pd.Series(None, index=table.index)
     pick = (table["model_pick"].fillna(False).astype(bool) if "model_pick" in table.columns
             else pd.Series(False, index=table.index))
-    return (~rung & (signal == "both")) | (rung & pick)
+    worth = (table["Leg EV %"].map(_worth_it) if "Leg EV %" in table.columns
+             else pd.Series(True, index=table.index))
+    return ((~rung & (signal == "both")) | (rung & pick)) & worth
+
+
+def _worth_it(ev_pct) -> bool:
+    """2%+ value by the board's learned blend: the bar a star has to clear."""
+    return pd.notna(ev_pct) and float(ev_pct) >= nba_paper.MIN_EV_TO_RECORD * 100
 
 
 def price_slip(date: str | None, book: str | None, model: str | None, leg_ids: list[int],

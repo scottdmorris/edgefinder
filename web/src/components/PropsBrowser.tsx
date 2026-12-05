@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import type { Leg } from '../lib/api'
 import { american, defaultStep, ladderRows, type Row, type Step } from '../lib/ladder'
 import { PropEvidence } from './PropEvidence'
-import { Empty, Photo, Pills } from './ui'
+import { Empty, InjuryBadge, Photo, Pills, RecentRecord } from './ui'
 
 export const STATS: Record<string, string> = { points: 'Points', rebounds: 'Rebounds', assists: 'Assists', threes: '3PM' }
 const SHOWN = 6     // players listed before "Show all"; the biggest names come first
@@ -118,14 +118,15 @@ export function PropRow({ row, slip, toggle, kalshi, compact = false, inGame = f
     <div className="flex items-center gap-2 sm:gap-2.5">
       {!compact && <div className="hidden sm:block"><Photo src={row.photo} size={36} /></div>}
       <div className="min-w-0 flex-1">
-        <div className="line-clamp-2 text-sm font-bold leading-tight">{compact ? label : row.player}</div>
+        <div className="line-clamp-2 text-sm font-bold leading-tight">{compact ? label : row.player}<InjuryBadge status={step.yes.quality?.injury} /></div>
         {pickText && <div className="mt-0.5 text-xs font-bold text-good">★ {picked?.signal === 'both'
           ? <>{pickModel} + price: {pickText} · {edgeText(picked)}</> : <>{pickModel} pick: {pickText}</>}</div>}
         {!pickText && priced && <div className="mt-0.5 text-xs font-bold text-accent">+EV price: {priced.side} {priced.line} · {edgeText(priced)}</div>}
         <div className="mt-0.5 text-xs leading-snug tabular-nums text-muted">
           {[!compact && (inGame ? team : row.game_short),
             average && <>avg <b className="text-text">{average.season?.toFixed(1) ?? '–'}</b> · L10 <b className="text-text">{average.last10?.toFixed(1) ?? '–'}</b></>,
-            projection != null && <>proj <b className="text-text">{projection.toFixed(1)}</b></>]
+            projection != null && <>proj <b className="text-text">{projection.toFixed(1)}</b></>,
+            <RecentRecord recent={(noSelected && step.no ? step.no : step.yes).recent} />]
             .filter(Boolean).map((part, i) => <Fragment key={i}>{i > 0 && ' · '}<span>{part}</span></Fragment>)}
         </div>
       </div>
