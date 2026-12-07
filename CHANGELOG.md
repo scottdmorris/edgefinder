@@ -4,6 +4,14 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### CI runs the Python tests again
+
+- Fixed the ruff errors (one import per line, `# noqa: E402` after the `sys.path` change, one
+  statement per line) in `scripts/nba_steady_stack_backtest.py`, `scripts/kalshi_pick_review.py`
+  and `tests/test_api.py`. Since 2026-12-03 the lint step failed first, so bandit and pytest
+  never ran on main. Validated: ruff check, bandit, and pytest --cov (1611 passed, 96%
+  coverage) on Python 3.11, Linux.
+
 ### Injuries, honest chances, Kalshi kept fresh, and a better Parlay slip
 
 - **Injury report on every leg.** The board reads ESPN's injury report (cached 10 minutes).

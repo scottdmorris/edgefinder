@@ -7,13 +7,17 @@ docs/STEADY_STACK_BACKTEST.md.
 
 Usage:  python scripts/nba_steady_stack_backtest.py [KXNBAPTS KXNBAREB ...]
 """
-import datetime as dt, sys
+import datetime as dt
+import sys
 from pathlib import Path
-import numpy as np, pandas as pd
+
+import numpy as np
+import pandas as pd
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts")]
-import nba_kalshi_backtest as bt
-from edgefinder.data import kalshi_history as kh, nba_stats
+import nba_kalshi_backtest as bt  # noqa: E402
+from edgefinder.data import kalshi_history as kh, nba_stats  # noqa: E402
 
 COLUMN = {"points": "pts", "rebounds": "reb", "assists": "ast", "threes": "fg3m"}
 SERIES = {"KXNBAPTS": "points", "KXNBAREB": "rebounds", "KXNBAAST": "assists", "KXNBA3PT": "threes"}
@@ -66,7 +70,10 @@ def run(pool, legs):
         ask = slip["yes_ask"].to_numpy()
         hit = bool((slip["hit"] == 1).all())
         ret.append((1 / np.prod(ask) - 1 if hit else -1.0) - float(np.sum(kh.taker_fee(ask) / ask)))
-        won.append(hit); priced.append(np.prod(ask)); leg_ask += list(ask); leg_hit += list(slip["hit"])
+        won.append(hit)
+        priced.append(np.prod(ask))
+        leg_ask += list(ask)
+        leg_hit += list(slip["hit"])
     if len(won) < 15:
         return None
     a = np.array(ret)
