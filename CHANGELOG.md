@@ -4,6 +4,12 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Open the app on your phone
+
+- New `scripts/start_phone.ps1` starts the app on all network interfaces, keeps the PC awake
+  while plugged in, and prints the Tailscale and Wi-Fi addresses to open on a phone. README
+  has a "On your phone" section. Not run on Windows here: only the script was written.
+
 ### CI runs the Python tests again
 
 - Fixed the ruff errors (one import per line, `# noqa: E402` after the `sys.path` change, one

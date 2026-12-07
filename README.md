@@ -124,6 +124,20 @@ Then open http://localhost:8000 (the API is documented at
 http://localhost:8000/api/docs). For front-end work, `npm run dev` in `web/`
 serves the app with hot reload and passes `/api` through to port 8000.
 
+### On your phone
+
+The web app works on a phone, but it runs on your PC, so the PC has to be on and awake.
+
+1. Install [Tailscale](https://tailscale.com) on the PC and the phone and sign in to the same account.
+2. On the PC run `.\scripts\start_phone.ps1` (add `-SkipBuild` to skip the front-end build).
+   It listens on every interface, keeps the PC from sleeping while plugged in, and prints
+   the address to open.
+3. On the phone, with Tailscale on, open `http://<pc-tailscale-ip>:8000`. On the same Wi-Fi
+   the printed `192.168.x.x` address works too.
+
+The app has no login. Use it only over Tailscale or your home network, and do not forward
+port 8000 on your router. Allow Python through Windows Firewall (Private networks) if asked.
+
 The app only reads files the scheduled jobs
 write, so it works without an API key and never spends Odds API requests. To
 record live FanDuel lines, get a free key at https://the-odds-api.com (500
