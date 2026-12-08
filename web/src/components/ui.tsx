@@ -83,7 +83,7 @@ export function Empty({ title, hint }: { title: string; hint?: string }) {
 /** "19/20": how often this exact bet won in the player's last games; green at 90%+. */
 export function RecentRecord({ recent }: { recent?: { hits: number; games: number } | null }) {
   if (!recent || recent.games === 0) return null
-  const steady = recent.hits / recent.games >= 0.9
+  const steady = recent.hits / recent.games >= 0.85
   return <span title={`Won in ${recent.hits} of his last ${recent.games} games`}
     className={steady ? 'font-bold text-good' : ''}>L{recent.games} <b className={steady ? '' : 'text-text'}>{recent.hits}/{recent.games}</b></span>
 }

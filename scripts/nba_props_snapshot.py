@@ -373,6 +373,26 @@ def record_spread_trial(games: list[dict], due: list[nba_snapshot_plan.SnapshotT
     return spread_trial.lock(picks)
 
 
+def refresh_propline_prices(events: list[dict], due: list[nba_snapshot_plan.SnapshotTask],
+                            now: dt.datetime) -> None:
+    """One PropLine request for games whose saved prices are over an hour old in their last
+    four hours, unless this run snapshots them anyway. Skipped without a key; nothing it
+    raises may fail the run."""
+    if not propline.get_api_key():
+        return
+    try:
+        stale = price_refresh.propline_auto_events(
+            events, propline.load_snapshots(books=None), now,
+            skip={str(task.event["event_id"]) for task in due})
+        if not stale:
+            return
+        result = price_refresh.refresh(stale, now)
+        log.info("PropLine prices refreshed for %d game(s): %d lines (%s requests left today)",
+                 len(stale), result["lines"], result["requests_left"])
+    except Exception:
+        log.exception("PropLine price refresh failed; the snapshot is unaffected")
+
+
 def archive_propline(due: list[nba_snapshot_plan.SnapshotTask], models: Models) -> None:
     """Save PropLine's FanDuel and DraftKings lines (all four stats) for the games due this
     run, and price FanDuel's rebounds, assists and threes for the early ones. One request;
@@ -533,6 +553,8 @@ def main() -> None:
     soon = price_refresh.kalshi_auto_events(events, now)
     if soon and not args.dry_run:
         refresh_kalshi_prices(soon, now)
+    if not args.dry_run:
+        refresh_propline_prices(events, tasks + kalshi_only, now)
     if not tasks and not kalshi_only:
         log.info("Nothing due right now.")
         job_health.record("snapshot", job_health.NOTHING_DUE)

@@ -14,12 +14,35 @@ const MANY_LEGS = [LONG_SHOT, STEADY_STACK]
 const STYLE_NOTES: Record<string, string> = {
   'Higher hit rate': 'Higher hit rate uses at most two legs and seeks a 60%+ model estimate. That is a target to test, not a proven win rate.',
   [LONG_SHOT]: 'Long shot stacks 8 to 10 of the likeliest legs worth betting, at most two players a game, for a big payout. Every leg adds the book’s cut again: on last season’s markets slips like this lost money at real prices. It is tracked on paper in the Record tab. Kalshi usually has enough legs; FanDuel and DraftKings rarely do.',
-  [STEADY_STACK]: 'Steady stack piles up the legs most likely to hit: numbers each player reached in 18+ of his last 20 games, up to three stats a player and eight legs a game: 3, 5, 8, 10 or 15 legs (Another steps up). These hit about as often as their price says, so each leg adds the cut again. On last season’s Kalshi markets, nightly stacks came out about even at 3 to 10 legs and lost 22% at 15 (40% at 18). A convenience, not an edge.',
+  [STEADY_STACK]: 'Steady stack piles up the legs most likely to hit: numbers each player reached in 17+ of his last 20 games, up to three stats a player and eight legs a game: 3, 5, 8, 10 or 15 legs (Another steps up). These hit about as often as their price says, so each leg adds the cut again. On last season’s Kalshi markets, nightly stacks came out about even at 3 to 10 legs and lost 22% at 15 (40% at 18). A convenience, not an edge.',
 }
 
-export function SuggestedSlip({ ideas, legs, sameGame, styles, style, onStyle, inUse, onUse, started = false }: {
+const STALE = 'Price not checked in the last 90 minutes'
+
+/** Why there is no slip to show, in words that say what to do about it. `open` is the legs in
+ * games still to start (in the chosen game, when there is one). */
+export function emptyReason({ style, sameGame, started, open }: {
+  style: string; sameGame: boolean; started: boolean; open: Leg[]
+}): string {
+  if (started) return 'This game has started, so there is nothing left to suggest in it.'
+  if (MANY_LEGS.includes(style) && sameGame) return `${style} needs legs from several games; clear the game filter to see one.`
+  const games = new Set(open.map((l) => l.game)).size
+  if (!games) return 'Every game on this day has started, so there is nothing left to suggest.'
+  const left = sameGame ? 'this game' : `the ${games === 1 ? 'one game' : `${games} games`} still to start`
+  // most legs failing only on price age: the snapshot schedule left a gap, and a refresh fixes it
+  const stale = open.filter((l) => l.quality?.warnings.includes(STALE)).length
+  if (stale * 2 >= open.length) {
+    return `Prices for ${left} are over 90 minutes old, so their legs can't be suggested yet. Tap Update prices at the top to refresh them.`
+  }
+  if (style === STEADY_STACK) return `Not enough steady legs in ${left} for a 3-leg stack.`
+  return 'No qualifying slip in this style right now. Passing is part of it: don’t add legs just to get one.'
+}
+
+export function SuggestedSlip({ ideas, legs, sameGame, styles, style, onStyle, inUse, onUse, started = false, open = [] }: {
   /** the chosen game has tipped off: nothing in it can be suggested */
   started?: boolean
+  /** legs in games still to start, to say why nothing qualifies */
+  open?: Leg[]
   /** null while the suggestions load */
   ideas: Idea[] | null
   legs: Map<number, Leg>
@@ -48,13 +71,7 @@ export function SuggestedSlip({ ideas, legs, sameGame, styles, style, onStyle, i
       </div>
 
       {ideas === null && <div className="mt-3 h-32 animate-pulse rounded-2xl bg-raised-2" />}
-      {ideas?.length === 0 && <p className="mt-3 text-sm text-muted">{started
-        ? 'This game has started, so there is nothing left to suggest in it.'
-        : MANY_LEGS.includes(style) && sameGame
-          ? `${style} needs legs from several games; clear the game filter to see one.`
-          : style === STEADY_STACK
-            ? 'Not enough steady legs in games still to start for a 3-leg stack.'
-            : 'No qualifying slip in this style right now. Passing is part of it: don’t add legs just to get one.'}</p>}
+      {ideas?.length === 0 && <p className="mt-3 text-sm text-muted">{emptyReason({ style, sameGame, started, open })}</p>}
       {/* the style's explanation only when there is a slip for it to explain */}
       {STYLE_NOTES[style] && !!ideas?.length && <p className="mt-2 text-xs text-muted">{STYLE_NOTES[style]}</p>}
       {idea && (

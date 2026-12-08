@@ -4,6 +4,28 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Steady stack needs 17 of 20, and the app installs on a phone
+
+- **Steady stack is looser:** a leg now needs 17 of the player's last 20 games, not 18. On
+  last season's Kalshi markets that did as well and found about half again as many legs
+  (docs/STEADY_STACK_BACKTEST.md). The steady trials restart as `steady-*-v2`.
+- **Kalshi shows odds, not cents**, the same as the sportsbooks.
+- **Add to Home Screen:** a web app manifest and icons, so the app opens full screen from a
+  phone's home screen.
+- **The app starts with Windows:** `install_nba_tasks.ps1` adds `EdgeFinderNbaWeb`, which runs
+  `scripts/serve_app.py` at logon and restarts it if it stops (logs to data/web_server.log).
+
+### The suggested slip says why it is empty
+
+- When no slip qualifies, the card now says why and what to do: prices for the games still to
+  start are over 90 minutes old (tap Update prices), every game has started, or too few steady
+  legs in the games left (naming how many games are left). Previously Steady stack only said
+  "Not enough steady legs". The snapshot schedule leaves a gap between a game's early and late
+  snapshots (2.5 to 4 hours before tip, then the last 90 minutes) when its sportsbook prices age
+  past 90 minutes and no leg in it qualifies.
+- Validation: `vitest` 119 passed; `npm run build` succeeded; in the app at 7:27 PM ET with one
+  game left, FanDuel showed the old-prices message and Kalshi the steady-legs one.
+
 ### CI runs the Python tests again
 
 - Fixed the ruff errors (one import per line, `# noqa: E402` after the `sys.path` change, one

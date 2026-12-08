@@ -102,6 +102,24 @@ minutes (with at least 15 such games in his last 20) was tested the same way:
 
 No better: the legs it picks hit no more often, so the app keeps the plain last-20 rule.
 
+## Is 18 of 20 too strict?
+
+The same season, each leg priced at Kalshi's ask plus the taker fee, stacks built the app's
+way (steadiest first, three a player, eight a game). Return per slip, 95% interval in brackets;
+"nights" counts the nights with enough legs for a 10-leg stack, out of 136.
+
+| Needs | Legs a night | Hit | 3 legs | 5 legs | 8 legs | 10 legs | Nights (10) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 18 of 20 | 22.2 | 86.5% | +0% | -9% | -15% | -22% (-50%..+7%) | 98 |
+| 17 of 20 | 34.8 | 84.2% | +2% | -7% | -17% | -21% (-48%..+7%) | 114 |
+| 16 of 20 | 48.4 | 81.7% | -1% | -6% | -15% | -32% (-58%..-6%) | 121 |
+| 17 of 20, priced 90-95% | 12.9 | 92.3% | +3% | +3% | +3% | +3% (-19%..+27%) | 77 |
+
+17 of 20 did as well as 18 and finds about half again as many legs, so more nights have a full
+stack. 16 of 20 starts to cost at 10 legs. The app now needs 17 of 20. Keeping only legs
+priced 90-95% did best but leaves fewer legs, so it is not the default. Every interval but
+one includes zero.
+
 ## Limits
 
 - **Single legs only.** Kalshi prices its own multi-leg combos separately. These slips are

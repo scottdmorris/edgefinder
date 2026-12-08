@@ -53,7 +53,7 @@ it('brings a newly selected ladder step into view even when another step is the 
   view.rerender(<PropsBrowser legs={[over, under, low]} selected={[9]} toggle={vi.fn()} kalshi={true} />)
   const yes = screen.getByRole('button', { name: 'Yes Nikola Jokić 10+ Points' })
   expect(yes.getAttribute('aria-pressed')).toBe('true')
-  expect(yes.textContent).toMatch(/^Yes 10\+\d+¢$/)
+  expect(yes.textContent).toMatch(/^Yes 10\+[+−-]\d+$/)
   details()
   expect(screen.getByText('Model chance').nextElementSibling?.textContent).toBe('60.0%')
 })

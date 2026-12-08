@@ -7,6 +7,7 @@
 #   when a game is due, and a reserve stops it before the quota runs dry.
 # - EdgeFinderNbaSettle: 9:00 each morning, grades the night before, then
 #   refreshes and pushes the README record and the published fingerprint.
+# - EdgeFinderNbaWeb: the app on port 8000, started at logon, restarted if it stops.
 #
 # Triggers use this PC's local time, and the NBA schedule assumes Eastern.
 # Jobs run windowless (pythonw) and log to data\nba_jobs.log. They only run
@@ -44,6 +45,19 @@ Register-ScheduledTask -TaskName 'EdgeFinderNbaSettle' -Force `
     -Action (New-ScheduledTaskAction -Execute $python -WorkingDirectory $repo `
         -Argument "scripts\nba_props_settle.py $logArg --publish") `
     -Trigger (New-ScheduledTaskTrigger -Daily -At 9:00AM) -Settings $settings | Out-Null
+
+# Web: the app itself on http://127.0.0.1:8000, started at logon and restarted if it stops.
+# It serves the last web\dist build (run `npm run build` in web\ after front-end changes),
+# and listens on this PC only: reach it from a phone through Tailscale (see README).
+$webSettings = New-ScheduledTaskSettingsSet `
+    -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+    -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) `
+    -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName 'EdgeFinderNbaWeb' -Force `
+    -Description 'Serve the Ball Knowledge app on http://127.0.0.1:8000.' `
+    -Action (New-ScheduledTaskAction -Execute $python -WorkingDirectory $repo `
+        -Argument 'scripts\serve_app.py --port 8000') `
+    -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME) -Settings $webSettings | Out-Null
 
 Get-ScheduledTask -TaskName 'EdgeFinderNba*' |
     Select-Object TaskName, State, @{n = 'NextRun'; e = { (Get-ScheduledTaskInfo $_).NextRunTime } } |

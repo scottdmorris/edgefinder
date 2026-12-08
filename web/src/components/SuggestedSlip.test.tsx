@@ -10,7 +10,10 @@ const leg = (id: number, player: string) => ({ id, player, photo: '', bet: '20+ 
   average: { season: 24.1, last10: 25 } }) as Leg
 const legs = new Map([[1, leg(1, 'First Player')], [2, leg(2, 'Second Player')], [3, leg(3, 'Third Player')]])
 const ideas: Idea[] = [{ legs: [1, 2], chance_pct: 33.4, pays: 3.35, ev_pct: 2 }, { legs: [3], chance_pct: 61, pays: 1.6, ev_pct: 1 }]
-const base = { legs, sameGame: false, styles: ['Safer', 'Balanced', 'Bigger payouts'], style: 'Balanced', onStyle: vi.fn(), inUse: [] as number[], onUse: vi.fn() }
+// legs in games still to start, with fresh prices unless a test says otherwise
+const open = (warnings: string[] = [], game = 'TOR @ PHI') => [1, 2, 3].map((id) =>
+  ({ ...leg(id, `P${id}`), game, quality: { eligible: !warnings.length, warnings } }) as unknown as Leg)
+const base = { legs, sameGame: false, styles: ['Safer', 'Balanced', 'Bigger payouts'], style: 'Balanced', onStyle: vi.fn(), inUse: [] as number[], onUse: vi.fn(), open: open() }
 
 it('leads with one slip, its chance and what ten dollars returns, and puts it on the slip', () => {
   const onUse = vi.fn()
@@ -107,8 +110,16 @@ it('explains the Steady stack, steps up through its sizes and says what it cost 
 
 it('says when there are too few steady legs, and sends a single game to the whole board', () => {
   render(<SuggestedSlip {...base} style="Steady stack" ideas={[]} />)
-  expect(screen.getByText(/Not enough steady legs/)).toBeTruthy()
+  expect(screen.getByText('Not enough steady legs in the one game still to start for a 3-leg stack.')).toBeTruthy()
   cleanup()
   render(<SuggestedSlip {...base} sameGame style="Steady stack" ideas={[]} />)
   expect(screen.getByText(/Steady stack needs legs from several games/)).toBeTruthy()
+})
+
+it('says when old prices are why nothing qualifies, and how to refresh them', () => {
+  render(<SuggestedSlip {...base} style="Steady stack" ideas={[]} open={open(['Price not checked in the last 90 minutes'])} />)
+  expect(screen.getByText(/Prices for the one game still to start are over 90 minutes old.*Tap Update prices/)).toBeTruthy()
+  cleanup()
+  render(<SuggestedSlip {...base} ideas={[]} open={[]} />)
+  expect(screen.getByText(/Every game on this day has started/)).toBeTruthy()
 })

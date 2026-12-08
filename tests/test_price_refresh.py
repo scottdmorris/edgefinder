@@ -118,3 +118,35 @@ def test_the_scheduled_job_refreshes_kalshi_for_games_tipping_within_four_hours(
         return {"event_id": str(hours), "commence_time": (NOW + dt.timedelta(hours=hours)).isoformat()}
     chosen = price_refresh.kalshi_auto_events([at(-0.5), at(1), at(3.9), at(5)], NOW)
     assert [e["event_id"] for e in chosen] == ["1", "3.9"]
+
+
+# ---- the scheduled job's own PropLine refresh, between the early and late snapshots
+
+AUTO_NOW = dt.datetime(2026, 12, 6, 23, 0, tzinfo=dt.timezone.utc)
+
+
+def _auto_event(event_id: str, minutes_to_tip: int) -> dict:
+    tip = AUTO_NOW + dt.timedelta(minutes=minutes_to_tip)
+    return {"event_id": event_id, "commence_time": tip.isoformat().replace("+00:00", "Z")}
+
+
+def _archive(*saved: tuple[str, int]) -> pd.DataFrame:
+    return pd.DataFrame([{"event_id": event_id,
+                          "fetched_at": (AUTO_NOW - dt.timedelta(minutes=age)).isoformat()}
+                         for event_id, age in saved])
+
+
+def test_the_job_refreshes_games_whose_prices_went_past_an_hour_before_tip():
+    events = [_auto_event("old", 120), _auto_event("fresh", 120), _auto_event("far", 300),
+              _auto_event("started", -10), _auto_event("never", 120)]
+    archive = _archive(("old", 100), ("old", 75), ("fresh", 100), ("fresh", 30),
+                       ("far", 120), ("started", 120))
+    due = price_refresh.propline_auto_events(events, archive, AUTO_NOW)
+    assert [e["event_id"] for e in due] == ["old"]
+
+
+def test_the_job_skips_games_it_snapshots_this_run_and_an_empty_archive():
+    events = [_auto_event("old", 80)]
+    archive = _archive(("old", 200))
+    assert price_refresh.propline_auto_events(events, archive, AUTO_NOW, skip={"old"}) == []
+    assert price_refresh.propline_auto_events(events, _archive(), AUTO_NOW) == []

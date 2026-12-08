@@ -94,7 +94,7 @@ export function PropRow({ row, slip, toggle, kalshi, compact = false, inGame = f
     const word = plus ? (no ? 'No' : 'Yes') : (no ? 'Under' : 'Over')
     const name = kalshi ? word : leg.side.endsWith('+') ? 'At least' : word
     const top = kalshi ? `${word} ${stepText(step)}` : plus ? stepText(step) : `${no ? 'U' : 'O'} ${leg.line}`
-    const price = kalshi ? `${Math.round(100 / (leg.odds > 0 ? leg.odds / 100 + 1 : 100 / -leg.odds + 1))}¢` : american(leg.odds)
+    const price = american(leg.odds)
     return <button type="button" aria-pressed={on} aria-label={`${name} ${row.player} ${stepText(step)} ${label}${leg.pick ? (leg.signal === 'both' ? ', model and price pick' : ', model pick') : leg.signal === 'price' ? ', price over fair' : ''}`} onClick={() => toggle(leg.id)} disabled={locked && !on}
       className={`relative flex h-12 disabled:cursor-not-allowed disabled:opacity-40 w-[4.25rem] shrink-0 sm:w-[5.25rem] flex-col items-center justify-center rounded-lg border leading-tight transition-colors ${on ? 'border-button bg-button text-button-text' : leg.pick ? 'border-good bg-raised-2 hover:border-good' : 'border-line bg-raised-2 hover:border-line-strong'}`}>
       {leg.pick && <PickStar on={on} />}

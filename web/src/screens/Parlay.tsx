@@ -213,7 +213,7 @@ export function Parlay() {
         )}
 
         <SuggestedSlip key={`${marketKey}|${activeGame}|${style}`} ideas={ideas} legs={legsById} sameGame={!!chosenGame}
-          started={!!chosenGame?.started}
+          started={!!chosenGame?.started} open={shown.filter((l) => !startedGames.has(l.game))}
           styles={board.styles} style={style} onStyle={setStyle} inUse={slip.legs} onUse={slip.set} />
 
         {chosenGame && <TopPicks items={quick} selected={slip.legs} toggle={slip.toggle} />}

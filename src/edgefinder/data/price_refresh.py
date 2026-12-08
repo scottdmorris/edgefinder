@@ -7,6 +7,10 @@ refresh costs one request for the whole slate. The main lines are appended to Pr
 archive with the phase "refresh"; the X+ rungs, which that archive leaves out, go to their own
 file. Kalshi is refreshed separately (refresh_kalshi): its prices come from Kalshi itself,
 for free, into the same file the late snapshot saves them to.
+
+The scheduled job also refreshes PropLine on its own (propline_auto_events) for games whose
+prices are over an hour old in the last four hours before tip, so the board stays inside
+the 90-minute check between the early and late snapshots without anyone pressing a button.
 """
 
 import csv
@@ -103,6 +107,36 @@ def kalshi_auto_events(events: list[dict], now: dt.datetime,
     def tip(event: dict) -> dt.datetime:
         return dt.datetime.fromisoformat(str(event["commence_time"]).replace("Z", "+00:00"))
     return [e for e in events if dt.timedelta(0) < tip(e) - now <= lead]
+
+
+PROPLINE_AUTO_LEAD = dt.timedelta(hours=4)
+PROPLINE_MAX_AGE = dt.timedelta(minutes=60)
+
+
+def propline_auto_events(events: list[dict], archive: pd.DataFrame, now: dt.datetime,
+                         skip: set[str] = frozenset(), lead: dt.timedelta = PROPLINE_AUTO_LEAD,
+                         max_age: dt.timedelta = PROPLINE_MAX_AGE) -> list[dict]:
+    """Games the scheduled job refreshes PropLine prices for: already priced once, tipping off
+    within `lead`, not in `skip` (games this run snapshots anyway) and whose newest saved
+    price is older than `max_age`. The early snapshot lands 2.5-4 hours before tip and the
+    late one inside the last 90 minutes, so without this a game's prices pass the board's
+    90-minute check in between. One request covers every game, so a run spends at most one."""
+    if archive.empty:
+        return []
+    fetched = pd.to_datetime(archive["fetched_at"], utc=True, errors="coerce", format="ISO8601")
+    newest = fetched.groupby(archive["event_id"].astype(str)).max()
+
+    def tip(event: dict) -> dt.datetime:
+        return dt.datetime.fromisoformat(str(event["commence_time"]).replace("Z", "+00:00"))
+    due = []
+    for event in events:
+        event_id = str(event["event_id"])
+        last = newest.get(event_id)
+        if event_id in skip or last is None or pd.isna(last):
+            continue
+        if dt.timedelta(0) < tip(event) - now <= lead and now - last.to_pydatetime() > max_age:
+            due.append(event)
+    return due
 
 
 def load_milestones(path: Path | None = None) -> pd.DataFrame:
