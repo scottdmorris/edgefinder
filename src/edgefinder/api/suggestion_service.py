@@ -5,6 +5,7 @@ import sqlite3
 from collections.abc import Callable, Hashable
 from functools import cache
 
+import numpy as np
 import pandas as pd
 
 from ..betting.odds_math import american_to_decimal, devig_two_way, implied_prob
@@ -44,6 +45,31 @@ def _snapshots_by_player(frame: pd.DataFrame, *extra: str) -> Callable[[Hashable
     if not frame.empty:
         frame = frame.assign(event_id=frame.event_id.astype(str))
     return _group_lookup(frame, "event_id", "player", *extra)
+
+
+def _newest_lookup(frame: pd.DataFrame, keys: list[str], now: pd.Timestamp) -> Callable[..., pd.Series | None]:
+    """`newest(key, tip)`: the latest saved price for `key` taken by `now` and before `tip`.
+    Each key's prices are sorted by time once, so every leg's lookup is a binary search
+    rather than a scan of that player's whole price history."""
+    if frame.empty:
+        return lambda key, tip: None
+    frame = frame.assign(event_id=frame.event_id.astype(str),
+                         _fetched=pd.to_datetime(frame.fetched_at, utc=True, errors="coerce", format="ISO8601"))
+    if "line" in keys:
+        frame = frame.assign(line=frame.line.astype(float))
+    frame = frame[frame["_fetched"] <= now].sort_values("_fetched", kind="stable")
+    positions = frame.groupby(keys, sort=False).indices
+    times = frame["_fetched"].dt.tz_convert(None).to_numpy()
+
+    def newest(key: tuple, tip: str) -> pd.Series | None:
+        rows = positions.get(key)
+        if rows is None:
+            return None
+        cutoff = pd.Timestamp(tip)
+        cutoff = cutoff.tz_convert(None) if cutoff.tzinfo else cutoff
+        before = int(np.searchsorted(times[rows], cutoff.to_datetime64(), side="left"))
+        return None if before == 0 else frame.iloc[rows[before - 1]]
+    return newest
 
 
 def _with_propline(own: pd.DataFrame, book: str) -> pd.DataFrame:
@@ -116,11 +142,13 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
     own, other, other_name = price_sources(
         chosen["book"], nba_props.load_snapshots() if sportsbook else pd.DataFrame(),
         nba_props.load_book_snapshots() if sportsbook else pd.DataFrame())
-    own_by_player = _snapshots_by_player(_own_prices(own, chosen["book"]), "stat")
+    now_stamp = pd.Timestamp(now)
     per_number = chosen["book"] == kalshi.BOOK   # Kalshi lists many numbers for one player
-    rungs_by_player = _snapshots_by_player(
+    newest_own = _newest_lookup(_own_prices(own, chosen["book"]),
+                                ["event_id", "player", "stat", *(["line"] if per_number else [])], now_stamp)
+    newest_rung = _newest_lookup(
         price_refresh.load_milestones() if chosen["book"] == propline.FANDUEL else pd.DataFrame(),
-        "stat")
+        ["event_id", "player", "stat", "line"], now_stamp)
     other_by_player = _snapshots_by_player(other)
     history = _group_lookup(games, "player_id")
 
@@ -129,29 +157,17 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
         return quote_evidence.History(history(player_id), player_id, chosen["date"])
     main_quotes = _recorded_quotes(ledger, chosen)
     alt_quotes = _recorded_quotes(alt, chosen, alternate=True)
-    now_stamp = pd.Timestamp(now)
 
-    def newest(current: pd.DataFrame, tip: str) -> pd.Series | None:
-        if current.empty:
-            return None
-        times = pd.to_datetime(current.fetched_at, utc=True, errors="coerce")
-        current = current[(times <= now_stamp) & (times < pd.Timestamp(tip))]
-        return None if current.empty else current.sort_values("fetched_at").iloc[-1]
-
-    @cache
     def latest_own(key: tuple[str, str, str], tip: str, line: float) -> pd.Series | None:
-        current = own_by_player(key)
-        if per_number and not current.empty:
-            current = current[current.line.astype(float) == line]
-        return newest(current, tip)
+        return newest_own((*key, line) if per_number else key, tip)
 
-    @cache
     def latest_rung(key: tuple[str, str, str], line: float, tip: str) -> pd.Series | None:
-        rungs = rungs_by_player(key)
-        return newest(rungs[rungs.line.astype(float) == line] if not rungs.empty else rungs, tip)
+        return newest_rung((*key, line), tip)
 
     qualities, comparisons, tips = [], [], []
+    updates: dict[Hashable, dict[str, float]] = {}   # written into `out` in one pass at the end
     for index, row in out.iterrows():
+        changes: dict[str, float] = {}
         alternate = str(row["Side"]).endswith("+")
         event, player_id = str(row["event_id"]), int(row["player_id"])
         player_key = event, row["Player"]
@@ -169,9 +185,9 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
             if rung is not None and pd.notna(rung.over_odds):
                 market = implied_prob(float(rung.over_odds))
                 probability = (weight * float(row["Model %"]) / 100 + (1 - weight) * market)
-                out.loc[index, ["Odds", "Market %", "prob", "Blended %", "Leg EV %"]] = [
-                    float(rung.over_odds), market * 100, probability, probability * 100,
-                    (probability * american_to_decimal(rung.over_odds) - 1) * 100]
+                changes.update({"Odds": float(rung.over_odds), "Market %": market * 100,
+                                "prob": probability, "Blended %": probability * 100,
+                                "Leg EV %": (probability * american_to_decimal(rung.over_odds) - 1) * 100})
                 stamp = rung.fetched_at
         if tip and not alternate:
             latest = latest_own((event, row["Player"], row["stat_key"]), tip, float(row["line"]))
@@ -183,14 +199,13 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
                         fair_over = devig_two_way(implied_prob(latest.over_odds), implied_prob(latest.under_odds))[0]
                         market = 1 - fair_over if row["Side"] == "Under" else fair_over
                         probability = (weight * float(row["Model %"]) / 100 + (1 - weight) * market)
-                        out.at[index, "Market %"] = market * 100
-                        out.at[index, "prob"] = probability
-                        out.at[index, "Blended %"] = probability * 100
+                        changes.update({"Market %": market * 100, "prob": probability,
+                                        "Blended %": probability * 100})
                     else:
                         probability = float(row["prob"])
                         incomplete_price = True
-                    out.at[index, "Odds"] = float(latest[field])
-                    out.at[index, "Leg EV %"] = (probability * american_to_decimal(latest[field]) - 1) * 100
+                    changes.update({"Odds": float(latest[field]),
+                                    "Leg EV %": (probability * american_to_decimal(latest[field]) - 1) * 100})
                     stamp = latest.fetched_at
         quality = quote_evidence.assess(row.to_dict() | {"date": chosen["date"]}, history(player_id), stamp, now,
                                         prior(player_id))
@@ -205,9 +220,22 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
             quality["warnings"].append("Game has started or its start time is unavailable")
             quality["eligible"] = False
         qualities.append(quality)
-        comparisons.append(quote_evidence.comparisons(out.loc[index], other_by_player(player_key), now, tip, other_name)
+        if changes:
+            updates[index] = changes
+            row = row.copy()
+            for column, value in changes.items():
+                row[column] = value
+        comparisons.append(quote_evidence.comparisons(row, other_by_player(player_key), now, tip, other_name)
                            if tip and not alternate else [])
         tips.append(tip)
+    for column in {c for changes in updates.values() for c in changes}:
+        values = out[column].astype(float) if column == "Odds" else out[column].copy()
+        for index, changes in updates.items():
+            if column in changes:
+                values.at[index] = changes[column]
+        if pd.api.types.is_integer_dtype(out[column]) and (values % 1 == 0).all():
+            values = values.astype(out[column].dtype)     # whole-number odds stay integers
+        out[column] = values
     out["quality"], out["comparisons"], out["tip"] = qualities, comparisons, tips
     return out
 

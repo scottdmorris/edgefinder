@@ -314,6 +314,71 @@ def backfill_models(models: Models, now: dt.datetime, dry_run: bool) -> None:
             log.info("%s: %s", matchup, describe(record_lines(event, lines, models)))
 
 
+PREVIEW_LEAD = dt.timedelta(hours=10)
+
+
+def preview_due(events: list[dict], now: dt.datetime, have: set[str],
+                lead: dt.timedelta = PREVIEW_LEAD) -> list[dict]:
+    """Tonight's games to price for the board before their early snapshot: tipping off within
+    `lead` and not in `have` (already in the ledger or the preview for that book)."""
+    return [e for e in events if dt.timedelta(0) < nba_snapshot_plan.tip_time(e) - now <= lead
+            and str(e["event_id"]) not in have]
+
+
+def _events_with(book: str, *ledgers: pd.DataFrame) -> set[str]:
+    found: set[str] = set()
+    for ledger in ledgers:
+        if not ledger.empty:
+            found |= {str(e) for e in ledger.loc[ledger["book"].fillna(nba_paper.DEFAULT_BOOK) == book,
+                                                 "event_id"].unique()}
+    return found
+
+
+def record_preview(events: list[dict], now: dt.datetime, models: Models,
+                   skip: set[str] = frozenset(), path: Path | None = None,
+                   alt_path: Path | None = None, alt_stats_path: Path | None = None) -> None:
+    """Put tonight's games on the board from noon instead of 2.5-4 hours before tip.
+
+    The early snapshot stays where it is, timed so the injury report has mostly settled, and
+    remains the only source of the paper record. This prices the games it hasn't reached yet
+    into a separate file the board reads until the early rows arrive: Kalshi for free, and
+    FanDuel from one PropLine request (points too, so no Odds API request is spent). Each book
+    is tried again on later runs until it has prices (Kalshi may list a game late). Those rows
+    are never graded and never enter a trial. Nothing it raises may fail the run."""
+    path = path or nba_paper.PREVIEW_PATH
+    try:
+        ledger, preview = nba_paper.load_ledger(), nba_paper.load_ledger(path)
+        events = [e for e in events if str(e["event_id"]) not in skip]
+        recorded_at = now.isoformat()
+        kalshi_due = preview_due(events, now, _events_with("kalshi", ledger, preview))
+        if kalshi_due:
+            rows = nba_kalshi_ledger.fetch_kalshi_rows()
+            if rows:
+                log.info("Preview Kalshi: %s", describe(nba_kalshi_ledger.record_kalshi(
+                    rows, kalshi_due, models.kalshi_models(), recorded_at=recorded_at, path=path)))
+        fanduel_due = preview_due(events, now, _events_with(propline.FANDUEL, ledger, preview))
+        if not fanduel_due or not propline.get_api_key():
+            return
+        games, left = propline.fetch_slate()
+        propline.archive(games, [(event, "preview") for event in fanduel_due], recorded_at)
+        added = 0
+        for event in fanduel_due:
+            game = propline.match_game(event, games)
+            points = propline.fanduel_points_lines(game) if game and not game.get("live") else []
+            if points:
+                added += sum(nba_recording.record_event(
+                    event, points, models.get(), recorded_at=recorded_at,
+                    game_date=nba_snapshot_plan.tip_date(event), path=path).values())
+        added += record_propline(games, fanduel_due, models, path=path)
+        rungs = record_propline_milestones(games, fanduel_due, models, path=alt_stats_path or
+                                           nba_alt_stats.PREVIEW_PATH,
+                                           points_path=alt_path or nba_alt.PREVIEW_PATH)
+        log.info("Preview FanDuel: %d rows and %d X+ rungs for %d game(s) (%s PropLine requests "
+                 "left today)", added, rungs, len(fanduel_due), left)
+    except Exception:
+        log.exception("The board preview failed; the snapshot is unaffected")
+
+
 def plan_kalshi_only(events: list[dict], now: dt.datetime) -> list[nba_snapshot_plan.SnapshotTask]:
     """Games past the Odds API budget that are due for Kalshi's free prices. Planning them
     reads only local files, and a failure here must not stop the FanDuel snapshot."""
@@ -376,7 +441,7 @@ def record_spread_trial(games: list[dict], due: list[nba_snapshot_plan.SnapshotT
 def refresh_propline_prices(events: list[dict], due: list[nba_snapshot_plan.SnapshotTask],
                             now: dt.datetime) -> None:
     """One PropLine request for games whose saved prices are over an hour old in their last
-    four hours, unless this run snapshots them anyway. Skipped without a key; nothing it
+    ten hours (the noon preview onward), unless this run snapshots them anyway. Skipped without a key; nothing it
     raises may fail the run."""
     if not propline.get_api_key():
         return
@@ -555,6 +620,8 @@ def main() -> None:
         refresh_kalshi_prices(soon, now)
     if not args.dry_run:
         refresh_propline_prices(events, tasks + kalshi_only, now)
+        record_preview(events, now, models,
+                       skip={str(task.event["event_id"]) for task in tasks + kalshi_only})
     if not tasks and not kalshi_only:
         log.info("Nothing due right now.")
         job_health.record("snapshot", job_health.NOTHING_DUE)

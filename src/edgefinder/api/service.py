@@ -119,6 +119,31 @@ def load_ledger() -> pd.DataFrame:
     return cached(("ledger",), nba_paper.load_ledger)
 
 
+def board_ledger() -> pd.DataFrame:
+    """The ledger plus the noon preview's rows for each game and book the early snapshot has
+    not priced yet: what the Parlay board shows. The record, reviews and trials read only
+    load_ledger(); preview rows are never graded."""
+    def build() -> pd.DataFrame:
+        ledger = load_ledger()
+        preview = nba_paper.load_ledger(nba_paper.PREVIEW_PATH)
+        if preview.empty:
+            return ledger
+        have = set(zip(ledger["event_id"].astype(str), ledger["book"].fillna(nba_paper.DEFAULT_BOOK)))
+        keep = [(str(e), b) not in have for e, b in
+                zip(preview["event_id"], preview["book"].fillna(nba_paper.DEFAULT_BOOK))]
+        return pd.concat([ledger, preview.loc[keep]], ignore_index=True) if any(keep) else ledger
+    return cached(("board_ledger",), build)
+
+
+def preview_events(book: str) -> set[str]:
+    """Games whose `book` prices come only from the preview: slips using them are never
+    archived to a trial."""
+    def ids(frame: pd.DataFrame) -> set[str]:
+        mine = frame["book"].fillna(nba_paper.DEFAULT_BOOK) == book
+        return set(frame.loc[mine, "event_id"].astype(str))
+    return ids(board_ledger()) - ids(load_ledger())
+
+
 def load_alt() -> pd.DataFrame:
     return cached(("alt",), nba_alt.load_ledger)
 
@@ -128,9 +153,28 @@ def load_alt_stats() -> pd.DataFrame:
     return cached(("alt_stats",), nba_alt_stats.load_ledger)
 
 
+def _add_preview(real: pd.DataFrame, preview: pd.DataFrame) -> pd.DataFrame:
+    """`real` plus the preview's rows for games `real` has none of (X+ rungs are FanDuel's)."""
+    if preview.empty:
+        return real
+    keep = ~preview["event_id"].astype(str).isin(set(real["event_id"].astype(str)) if not real.empty else set())
+    return pd.concat([real, preview.loc[keep]], ignore_index=True) if keep.any() else real
+
+
+def board_alt() -> pd.DataFrame:
+    """The points X+ ledger plus the noon preview's rungs, for the board only."""
+    return cached(("board_alt",), lambda: _add_preview(load_alt(), nba_alt.load_ledger(nba_alt.PREVIEW_PATH)))
+
+
+def board_alt_stats() -> pd.DataFrame:
+    """The other stats' X+ ledger plus the noon preview's rungs, for the board only."""
+    return cached(("board_alt_stats",), lambda: _add_preview(
+        load_alt_stats(), nba_alt_stats.load_ledger(nba_alt_stats.PREVIEW_PATH)))
+
+
 def _all_x_plus() -> pd.DataFrame:
-    """Every X+ rung's record, points and the other stats, for looking up tip-offs."""
-    points, others = load_alt(), load_alt_stats()
+    """Every X+ rung the board shows, points and the other stats, for looking up tip-offs."""
+    points, others = board_alt(), board_alt_stats()
     frames = [f for f in (points.assign(stat="points"), others) if not f.empty]
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
@@ -226,11 +270,11 @@ def _short(game: str) -> str:
 def days() -> list[dict]:
     now = today()
     return [{"date": d, "label": nba_view.day_label(d, now)}
-            for d in nba_view.game_dates(load_ledger())]
+            for d in nba_view.game_dates(board_ledger())]
 
 
 def _choose(date: str | None, book: str | None, model: str | None) -> tuple[str, str, str, dict]:
-    ledger = load_ledger()
+    ledger = board_ledger()
     dates = nba_view.game_dates(ledger)
     if not dates:
         raise NotFound("no lines recorded yet")
@@ -297,8 +341,8 @@ def candidate_rows(date: str | None, book: str | None, model: str | None) -> tup
     date, book, model, found = _choose(date, book, model)
 
     def build() -> pd.DataFrame:
-        return nba_parlay.all_candidates(load_ledger(), load_alt(), date, model, book, found,
-                                         _minutes(), stat_ladders=load_alt_stats())
+        return nba_parlay.all_candidates(board_ledger(), board_alt(), date, model, book, found,
+                                         _minutes(), stat_ladders=board_alt_stats())
     def identified() -> pd.DataFrame:
         table = build().copy()
         # Deterministic IDs, never positions: a snapshot adding or reordering rows
@@ -329,7 +373,7 @@ def candidates(date: str | None, book: str | None, model: str | None) -> tuple[p
 
     def build() -> pd.DataFrame:
         enriched = suggestion_service.enrich(table, {k: chosen[k] for k in ("date", "book", "model")},
-                                             load_ledger(), _all_x_plus(), load_games(),
+                                             board_ledger(), _all_x_plus(), load_games(),
                                              dt.datetime.now(dt.timezone.utc), injury_report())
         # Model / Price / Both: the price screen's flag for this very side at this book, if any
         return signals.tag(enriched, price_flags(chosen["date"]), chosen["book"])
@@ -392,7 +436,7 @@ def _leg(index: int, row: pd.Series, averages: dict, teams: dict[int, str], date
 def _tips() -> dict[str, str]:
     """Each event's tip-off time, from whichever recorded prices carry it."""
     tips: dict[str, str] = {}
-    for frame in (load_alt(), load_ledger()):
+    for frame in (board_alt(), board_ledger()):
         if not frame.empty and {"event_id", "commence_time"} <= set(frame.columns):
             known = frame.dropna(subset=["commence_time"]).drop_duplicates("event_id")
             tips.update(zip(known["event_id"].astype(str), known["commence_time"].astype(str)))
@@ -514,7 +558,7 @@ def _model_options(versions: list[str], book: str) -> list[dict]:
 
 def gaps_for(date: str, book: str, table: pd.DataFrame) -> list[dict]:
     found = cached(("gaps", date),
-                   lambda: price_gaps.find_gaps(load_ledger(), load_alt(), date))
+                   lambda: price_gaps.find_gaps(board_ledger(), board_alt(), date))
     out = []
     for _, row in found[found["Book"] == book].iterrows():
         index = price_gaps.candidate_index(table, row)
@@ -585,9 +629,17 @@ def _steady_items(date: str, table: pd.DataFrame) -> list[dict]:
 
 def ideas(date: str | None, book: str | None, model: str | None, style: str,
           game: str | None = None) -> list[dict]:
-    """Suggested slips for a style; for one game when `game` is given (same-game slips)."""
+    """Suggested slips for a style; for one game when `game` is given (same-game slips).
+    Served like the board: once built, the last build comes back at once while a fresh one is
+    worked out behind the scenes, so a phone never waits on the minute-old prices rebuilding."""
     if style not in nba_parlay.STYLES:
         raise NotFound(f"unknown style {style}")
+    date, book, model, _ = _choose(date, book, model)
+    return cached(("ideas_view", date, book, model, style, game),
+                  lambda: _ideas(date, book, model, style, game), stale_ok=True)
+
+
+def _ideas(date: str, book: str, model: str, style: str, game: str | None) -> list[dict]:
     table, chosen = candidates(date, book, model)
     if game and not (table["Game"] == game).any():
         raise NotFound(f"no game {game[:80]!r} on this board")
@@ -633,10 +685,14 @@ def ideas(date: str | None, book: str | None, model: str | None, style: str,
         slips = find(pool)
     result = []
     now = dt.datetime.now(dt.timezone.utc)
+    preview = preview_events(chosen["book"])
     for _, row in slips.iterrows():
         ids = [int(i) for i in row["bets"]]
         probability, payout = float(row["Chance %"]) / 100, float(row["Pays"]) + 1
-        tracked = suggestion_service.archive_idea(chosen, style, game, table, ids, probability, payout, now)
+        from_preview = bool(preview) and "event_id" in table.columns and bool(
+            preview & set(table.loc[ids, "event_id"].astype(str)))
+        tracked = None if from_preview else suggestion_service.archive_idea(
+            chosen, style, game, table, ids, probability, payout, now)
         result.append({"legs": ids, "chance_pct": _num(probability * 100, 1), "pays": _num(payout, 2),
                        "ev_pct": _num(row["EV %"], 1), "tracked_id": tracked,
                        "break_even_pct": _num(100 / payout, 1), "from_stars": from_stars,
@@ -707,7 +763,7 @@ def refresh_prices(date: str | None = None, book: str | None = None) -> dict:
         raise TooSoon(f"Prices were refreshed under {REFRESH_EVERY.seconds // 60} minutes ago; "
                       f"try again in {wait} minute{'s' if wait != 1 else ''}.")
     day = date or today().isoformat()
-    events = price_refresh.pregame_events(load_ledger(), day, now)
+    events = price_refresh.pregame_events(board_ledger(), day, now)
     if not events:
         raise NotFound(f"no games still to start on {day}")
     result = (price_refresh.refresh_kalshi(events, now) if source == "kalshi"

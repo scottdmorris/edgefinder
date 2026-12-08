@@ -3,6 +3,7 @@
 // source and model sit in one summary row that opens into the full choices.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api, type Board, type Idea, type Leg, type Market } from '../lib/api'
+import { AllStarted } from '../components/AllStarted'
 import { american, money } from '../lib/ladder'
 import { useSlip } from '../lib/slip'
 import { topPicks, withStars, type TopPick } from '../lib/signals'
@@ -108,27 +109,38 @@ export function Parlay() {
   const startedGames = new Set(board.games.filter((g) => g.started).map((g) => g.game))
   const quick = topPicks(shown, startedGames, TOP_PICKS).map(quickAdd)
   const games = [...board.games].sort((a, b) => Number(!!a.started) - Number(!!b.started))   // open games first
+  const openGames = games.filter((g) => !g.started)
+  const doneGames = games.filter((g) => g.started)
   const startedOnSlip = slip.legs.map((id) => legsById.get(id)).filter((l): l is Leg => !!l && startedGames.has(l.game))
   const picksByGame = Object.fromEntries(board.games.map((g) =>
     [g.game, countPicks(legs.filter((l) => l.game === g.game))]))
 
+  // the suggested slip: first on the all-games page, after the props once a game is open
+  const suggested = (
+    <SuggestedSlip key={`${marketKey}|${activeGame}|${style}`} ideas={ideas} legs={legsById} sameGame={!!chosenGame}
+      started={!!chosenGame?.started} open={shown.filter((l) => !startedGames.has(l.game))}
+      styles={board.styles} style={style} onStyle={setStyle} inUse={slip.legs} onUse={slip.set} />
+  )
+
   return (
     <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-8">
       <div className="min-w-0">
-        <div className="flex items-baseline justify-between gap-3">
-          <h1 className="text-3xl font-black tracking-tight">Build a parlay</h1>
-          <button type="button" disabled={loading} onClick={() => setRefresh((n) => n + 1)}
-            className="min-h-10 rounded-full border border-line px-4 text-xs font-semibold text-muted hover:border-line-strong hover:text-text">
-            {loading ? 'Refreshing…' : `Refresh · ${loadedAt ?? ''}`}
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <h1 className="text-2xl font-black tracking-tight sm:text-3xl">Build a parlay</h1>
+          <div className="flex items-center gap-2">
+            <button type="button" disabled={loading} onClick={() => setRefresh((n) => n + 1)}
+              title={loadedAt ? `Loaded ${loadedAt}` : undefined}
+              className="min-h-10 rounded-full border border-line px-3 text-xs font-semibold text-muted hover:border-line-strong hover:text-text">
+              {loading ? 'Refreshing…' : `↻ ${loadedAt ?? 'Refresh'}`}
+            </button>
+            <button type="button" disabled={updating} onClick={() => updatePrices(board.date, board.book)}
+              title={board.book === 'kalshi' ? 'Fetches every game’s latest Kalshi prices (free).' : 'Fetches every game’s latest sportsbook prices (one PropLine request).'}
+              className="min-h-10 rounded-full border border-line px-3 text-xs font-semibold hover:border-line-strong">
+              {updating ? 'Updating…' : 'Update prices'}
+            </button>
+          </div>
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button type="button" disabled={updating} onClick={() => updatePrices(board.date, board.book)}
-            className="min-h-10 rounded-full border border-line px-4 text-xs font-semibold hover:border-line-strong">
-            {updating ? 'Updating prices…' : 'Update prices'}
-          </button>
-          <span role="status" className="text-xs text-muted">{updateNote ?? (board.book === 'kalshi' ? 'Fetches every game’s latest Kalshi prices (free).' : 'Fetches every game’s latest sportsbook prices (one PropLine request).')}</span>
-        </div>
+        {updateNote && <p role="status" className="mt-1 text-xs text-muted">{updateNote}</p>}
         {error && <p role="alert" className="mt-2 text-sm text-warn">Refresh failed: {error}. Showing the previous board.</p>}
 
         {/* what is being shown, in one row; "Change" opens the full choices */}
@@ -185,10 +197,15 @@ export function Parlay() {
           Price moved since you added: {slip.moved.map((m) => `${m.player} ${american(m.was)} → ${american(m.now)}`).join(' · ')}. The slip uses the new price.
         </p>}
 
+        {!chosenGame && suggested}
+
         {chosenGame ? (
           <div className="mt-6">
+            {games.length > 1 && <div className="mb-4">
+              <GameCards games={games} value={game} all={ALL} onChange={setGame} />
+            </div>}
             <GameProps key={chosenGame.game} game={chosenGame} legs={shown} selected={slip.legs} toggle={slip.toggle}
-              kalshi={board.book === 'kalshi'} onBack={() => setGame(ALL)} xPlusRecord={board.x_plus_record}>
+              kalshi={board.book === 'kalshi'} onBack={games.length > 1 ? undefined : () => setGame(ALL)} xPlusRecord={board.x_plus_record}>
               <div className="mt-3 flex flex-wrap gap-2">
                 <Reveal key={`b|${marketKey}|${boardRevision}|${chosenGame.game}`} label="📊 Game breakdown">
                   <GameBreakdown market={chosen} game={chosenGame.game} />
@@ -201,9 +218,17 @@ export function Parlay() {
           </div>
         ) : (
           <>
-            <TopPicks items={quick} selected={slip.legs} toggle={slip.toggle} />
-            <Section title="Games" aside="Tap a game for its props">
-              <GameCards games={games} value={game} onChange={setGame} layout="list" picks={picksByGame} />
+            {openGames.length > 0 && <TopPicks items={quick} selected={slip.legs} toggle={slip.toggle} />}
+            <Section title="Games" aside={openGames.length ? 'Tap a game for its props' : undefined}>
+              {openGames.length
+                ? <GameCards games={openGames} value={game} onChange={setGame} layout="list" picks={picksByGame} />
+                : <AllStarted day={board.day_label} />}
+              {doneGames.length > 0 && <details className="mt-3">
+                <summary className="min-h-10 cursor-pointer py-2 text-sm font-semibold text-muted">
+                  Started · {doneGames.length} game{doneGames.length === 1 ? '' : 's'}
+                </summary>
+                <GameCards games={doneGames} value={game} onChange={setGame} layout="list" picks={picksByGame} />
+              </details>}
             </Section>
             <Section title="Find a player" aside="Recorded prices, not live quotes">
               <PropsBrowser legs={shown} selected={slip.legs} toggle={slip.toggle} kalshi={board.book === 'kalshi'} searchOnly
@@ -212,9 +237,7 @@ export function Parlay() {
           </>
         )}
 
-        <SuggestedSlip key={`${marketKey}|${activeGame}|${style}`} ideas={ideas} legs={legsById} sameGame={!!chosenGame}
-          started={!!chosenGame?.started} open={shown.filter((l) => !startedGames.has(l.game))}
-          styles={board.styles} style={style} onStyle={setStyle} inUse={slip.legs} onUse={slip.set} />
+        {chosenGame && suggested}
 
         {chosenGame && <TopPicks items={quick} selected={slip.legs} toggle={slip.toggle} />}
       </div>

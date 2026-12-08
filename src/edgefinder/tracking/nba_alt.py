@@ -38,6 +38,7 @@ from .nba_paper import (  # noqa: F401 - MIN_MODEL_P/MAX_DISAGREEMENT re-exporte
 log = logging.getLogger(__name__)
 
 LEDGER_PATH = Path(__file__).resolve().parents[3] / "data" / "nba_alt_log.csv"
+PREVIEW_PATH = Path(__file__).resolve().parents[3] / "data" / "nba_alt_preview.csv"   # board only; never graded
 RUNGS = [5, 10, 15, 20, 25, 30, 35, 40]
 DISPERSIONS = {
     nba_points.MODEL_VERSION: nba_points.MODEL_DISPERSION,

@@ -9,7 +9,7 @@ file. Kalshi is refreshed separately (refresh_kalshi): its prices come from Kals
 for free, into the same file the late snapshot saves them to.
 
 The scheduled job also refreshes PropLine on its own (propline_auto_events) for games whose
-prices are over an hour old in the last four hours before tip, so the board stays inside
+prices are over an hour old in the last ten hours before tip (from the noon preview), so the board stays inside
 the 90-minute check between the early and late snapshots without anyone pressing a button.
 """
 
@@ -96,7 +96,7 @@ def refresh_kalshi(events: list[dict], now: dt.datetime,
             "requests_left": None}
 
 
-KALSHI_AUTO_LEAD = dt.timedelta(hours=4)
+KALSHI_AUTO_LEAD = dt.timedelta(hours=10)   # from noon: the board's preview starts then
 
 
 def kalshi_auto_events(events: list[dict], now: dt.datetime,
@@ -109,7 +109,7 @@ def kalshi_auto_events(events: list[dict], now: dt.datetime,
     return [e for e in events if dt.timedelta(0) < tip(e) - now <= lead]
 
 
-PROPLINE_AUTO_LEAD = dt.timedelta(hours=4)
+PROPLINE_AUTO_LEAD = dt.timedelta(hours=10)
 PROPLINE_MAX_AGE = dt.timedelta(minutes=60)
 
 

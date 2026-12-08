@@ -36,6 +36,9 @@ from . import closing, ledger_commit, pick_chain
 from ..models.nba_points import MODEL_DISPERSION, MODEL_VERSION
 
 LEDGER_PATH = Path(__file__).resolve().parents[3] / "data" / "nba_paper_log.csv"
+# Noon-to-early-snapshot prices, for the board only: never graded, never in the record
+# (scripts/nba_props_snapshot.py record_preview).
+PREVIEW_PATH = Path(__file__).resolve().parents[3] / "data" / "nba_preview_log.csv"
 MODEL_WEIGHT = 0.30       # the fallback: same market anchoring as the MLB board
 # Learned from the live record by scripts/fit_blend_weights.py: how much of each book's and
 # stat's chance should come from the model, for what the board shows. Missing pairs use

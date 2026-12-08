@@ -4,6 +4,27 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Props from noon, a faster board, and a phone-first Parlay page
+
+- **Props from noon.** From 10 hours before tip, each snapshot run prices the games the early
+  snapshot hasn't reached yet (Kalshi for free; FanDuel main lines, points included, and X+
+  rungs from one PropLine request) into board-only files: `data/nba_preview_log.csv`,
+  `nba_alt_preview.csv`, `nba_alt_stats_preview.csv`. The board shows them until the early
+  rows arrive. The early snapshot stays 2.5-4 hours before tip, so the paper record is
+  unchanged; preview rows are never graded, and a slip with a preview leg never enters a trial.
+  Kalshi and PropLine prices now refresh from 10 hours out to keep those legs inside the
+  90-minute check.
+- **Faster.** Suggested slips are served like the board (the last build at once, a fresh one
+  behind the scenes); start-up warms both books' boards and slips before the record. Quote
+  evidence indexes each price history once instead of scanning it for every leg: identical
+  output, about twice as fast. Warm requests went from 5-7 s to well under half a second.
+- **Parlay page.** A compact header; the suggested slip sits at the top; started games fold
+  into a "Started" group; when every game has started the page says so and when the next props
+  arrive; a game's props have a strip of the other games to switch to without going back.
+- Validation: `pytest` 1619 passed, `vitest` 121 passed, ruff clean; the preview ran against
+  real PropLine and Kalshi data (189 main-line rows and 1053 X+ rungs for two games, one
+  request) and built FanDuel and Kalshi Steady stacks with no trial entries.
+
 ### Sportsbook prices stay fresh between snapshots
 
 - The scheduled job now refreshes PropLine prices on its own for games in their last four

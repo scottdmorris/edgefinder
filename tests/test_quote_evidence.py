@@ -76,6 +76,11 @@ def test_suggestion_cache_invalidates_when_probability_changes_without_an_odds_m
     service.clear_cache()
     assert service.ideas(None,None,None,"Higher hit rate")[0]["chance_pct"] == 65
     table.loc[1,"prob"] = .75
+    # the page's minute-long cache of the finished slips lapses; the search's own cache must
+    # still see that the chance changed even though the odds did not
+    for key in [k for k in service._cache if k[0] == "ideas_view"]:
+        service._cache.pop(key)
+        service._stale.pop(key, None)
     assert service.ideas(None,None,None,"Higher hit rate")[0]["chance_pct"] == 75
     assert calls == [.65,.75]
     service.clear_cache()

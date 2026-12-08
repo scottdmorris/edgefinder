@@ -27,7 +27,7 @@ export function emptyReason({ style, sameGame, started, open }: {
   if (started) return 'This game has started, so there is nothing left to suggest in it.'
   if (MANY_LEGS.includes(style) && sameGame) return `${style} needs legs from several games; clear the game filter to see one.`
   const games = new Set(open.map((l) => l.game)).size
-  if (!games) return 'Every game on this day has started, so there is nothing left to suggest.'
+  if (!games) return 'Every game on this day has started, so there is nothing left to suggest. The next games’ slips show up from about noon ET.'
   const left = sameGame ? 'this game' : `the ${games === 1 ? 'one game' : `${games} games`} still to start`
   // most legs failing only on price age: the snapshot schedule left a gap, and a refresh fixes it
   const stale = open.filter((l) => l.quality?.warnings.includes(STALE)).length

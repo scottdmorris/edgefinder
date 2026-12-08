@@ -25,6 +25,7 @@ from . import nba_alt, settlement
 from .nba_paper import MAX_DISAGREEMENT, MIN_EV_TO_RECORD, MIN_MODEL_P, MODEL_WEIGHT, tipped_off
 
 LEDGER_PATH = Path(__file__).resolve().parents[3] / "data" / "nba_alt_stats_log.csv"
+PREVIEW_PATH = Path(__file__).resolve().parents[3] / "data" / "nba_alt_stats_preview.csv"   # board only; never graded
 COLUMNS = nba_alt.COLUMNS + ["stat"]
 STATS = ("rebounds", "assists", "threes")
 

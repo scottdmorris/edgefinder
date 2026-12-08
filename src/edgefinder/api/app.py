@@ -27,15 +27,25 @@ WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
 MAX_LEGS = 12
 MAX_STAKE = 100_000
 
+WARM_BOOKS = ("fanduel", "kalshi")
+WARM_STYLES = ("Higher hit rate", "Steady stack")
+
+
 def warm_up() -> None:
-    """Build the opening board and the record in the background as the server starts, so the
+    """Build the opening boards, their suggested slips and the record in the background as the server starts, so the
     first visitor doesn't wait for them."""
+    # the boards first, the default book's first of all: they are what a visitor opens on
+    steps = [(f"{book} board", lambda book=book: service.board(None, book)) for book in WARM_BOOKS]
+    steps += [(f"{book} {style}", lambda book=book, style=style: service.ideas(None, book, None, style))
+              for book in WARM_BOOKS for style in WARM_STYLES]
+    steps.append(("record", record.record))
+
     def build() -> None:
-        for step in (service.board, record.record):
+        for name, step in steps:
             try:
                 step()
             except Exception:                     # a missing ledger is the page's to report
-                service.log.exception("warm-up of %s failed", step.__name__)
+                service.log.exception("warm-up of %s failed", name)
     Thread(target=build, daemon=True).start()
 
 

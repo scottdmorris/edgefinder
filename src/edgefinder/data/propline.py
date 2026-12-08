@@ -124,6 +124,16 @@ def new_fanduel_lines(game: dict) -> dict[str, list[dict]]:
     return by_stat
 
 
+def fanduel_points_lines(game: dict) -> list[dict]:
+    """FanDuel's main points lines with both sides, in the shape the ledger prices. The early
+    snapshot takes points from The Odds API; the noon preview, which spends no Odds API
+    request, takes them from here."""
+    return [{key: row[key] for key in ("player", "line", "over_odds", "under_odds")}
+            for row in parse_lines(game)
+            if row["book"] == FANDUEL and row["stat"] == "points"
+            and None not in (row["over_odds"], row["under_odds"])]
+
+
 def milestone_fanduel_lines(game: dict) -> dict[str, list[dict]]:
     """FanDuel's "X+" rungs for every stat, by stat, as {player, line, over_odds} with line
     half a point under the rung (6+ is 5.5). These markets list one side only and name the

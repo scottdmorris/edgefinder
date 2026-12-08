@@ -12,6 +12,9 @@ data/nba_spread_trial.csv.lock
 data/nba_paper_log.csv
 data/nba_paper_log.csv.pending/
 data/nba_alt_log.csv
+data/nba_preview_log.csv
+data/nba_alt_preview.csv
+data/nba_alt_stats_preview.csv
 data/kalshi_snapshots.csv
 data/price_gap_log.csv
 data/book_gap_log.csv

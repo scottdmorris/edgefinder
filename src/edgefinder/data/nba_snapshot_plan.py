@@ -14,6 +14,10 @@ the job can run every half hour and stay idempotent:
 - Kalshi only: games past MAX_GAMES cost nothing to record from Kalshi, so each still gets
   Kalshi's prices once in its early window and once in its late window (plan_kalshi_only).
 
+- preview (not planned here): from 10 hours before tip the job prices games the early
+  snapshot hasn't reached into a separate board-only file (record_preview in
+  scripts/nba_props_snapshot.py), so the board fills from noon. Never in the record.
+
 Tonight's slate is the Eastern-time date, since that is how NBA nights work.
 """
 
