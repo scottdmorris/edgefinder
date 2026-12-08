@@ -247,6 +247,13 @@ export type TrackedLeg = {
 
 export type Tracked = { status: string; legs: TrackedLeg[] }
 
+/** One of tonight's trial slips, recorded before tip-off, tracked like a saved slip. */
+export type SuggestedLive = {
+  id: string; trial: string; style: string; book: string; book_name: string
+  legs_count: number; pays: number; chance_pct: number
+  tracked: Tracked | null; error: string | null
+}
+
 // ---- record ---------------------------------------------------------------------------------------
 
 export type ModelRecord = {
@@ -537,6 +544,7 @@ export const api = {
   live: () => get<GameCard[]>('/api/live'),
   game: (id: string) => get<GameDetail>(`/api/live/${encodeURIComponent(id)}`),
   track: (market: Market, legs: number[]) => send<Tracked>('/api/live/track', { ...market, legs }),
+  suggestedLive: () => get<SuggestedLive[]>('/api/live/suggested'),
   record: () => get<RecordData>('/api/record'),
   signals: () => get<SignalRecord>('/api/signals'),
   review: (date?: string) => get<Review>('/api/review', { date }),

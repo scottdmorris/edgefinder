@@ -4,6 +4,17 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Tonight's suggested slips on Live
+
+- Live lists the slips the trials recorded for tonight (the first of each kind, before tip-off,
+  at the prices then) and follows each leg by leg like your own slip: a tally (hit, missed,
+  alive, to start), the pregame payout and chance, and every leg's progress. It replaces the
+  idea of live props: in-game prices move with the score, and nothing in the app projects
+  the rest of a game, so it tracks what was suggested instead of suggesting mid-game.
+  `GET /api/live/suggested`; `suggested_record.trial_offers(day)`.
+- Validation: `pytest` 1623 passed, `vitest` 124 passed; replaying Dec 7's eight recorded Steady
+  stack slips against the live feed tracked every leg (the Kalshi 3-leg stack hit).
+
 ### Props from noon, a faster board, and a phone-first Parlay page
 
 - **Props from noon.** From 10 hours before tip, each snapshot run prices the games the early

@@ -1,4 +1,5 @@
-// Live: every game at a glance, your slip bet by bet, and the chosen game in full.
+// Live: every game at a glance, your slip bet by bet, tonight's suggested slips, and the chosen
+// game in full.
 // Everything refreshes every 10 seconds from NBA's own live feed while the page is open.
 import { useState } from 'react'
 import { api, type GameCard, type Side, type Tracked, type TrackedLeg } from '../lib/api'
@@ -10,8 +11,10 @@ import { Empty, Photo } from '../components/ui'
 import { GameCenter } from '../components/GameCenter'
 import { LiveCourt } from '../components/LiveCourt'
 import { Freshness } from '../components/Freshness'
+import { SuggestedTracker } from '../components/SuggestedTracker'
 
 const REFRESH_MS = 10_000
+const SUGGESTED_MS = 20_000     // several slips at once: a little slower than your own
 
 export function Live() {
   const games = useLiveGames(REFRESH_MS)
@@ -20,6 +23,7 @@ export function Live() {
   const slipKey = slip ? `${slip.market.date}|${slip.market.book}|${slip.market.model}|${slip.legs.join(',')}` : 'none'
   const tracked = usePoll<Tracked | null>(
     () => (slip ? api.track(slip.market, slip.legs) : Promise.resolve(null)), REFRESH_MS, slipKey)
+  const suggested = usePoll(() => api.suggestedLive(), SUGGESTED_MS, 'suggested')
   const list = games.data ?? []
   const id = chosen && list.some((g) => g.id === chosen) ? chosen : list[0]?.id ?? null
 
@@ -39,6 +43,7 @@ export function Live() {
         legs={(tracked.error ? [] : tracked.data?.legs ?? []).filter((leg) => leg.game_id === id)} />}
       {/* the whole slip, across every game, sits under the game being watched */}
       <SlipTracker slip={slip} tracked={tracked} />
+      <SuggestedTracker slips={suggested.data} error={suggested.error} />
     </div>
   )
 }

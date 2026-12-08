@@ -11,7 +11,7 @@ from dataclasses import replace
 from ..data import nba_live
 from ..data.nba_live import GameDetail, LiveGame
 from ..tracking import nba_game_view as view
-from ..tracking import nba_parlay, nba_slip_tracker
+from ..tracking import nba_parlay, nba_slip_tracker, suggested_record
 from ..data import team_colors
 from . import service
 
@@ -235,3 +235,28 @@ def track(date: str | None, book: str | None, model: str | None, leg_ids: list[i
                      "detail": row.Detail, "game": row.Game})
     return {"status": nba_slip_tracker.slip_status([leg["status"] for leg in legs]),
             "legs": legs}
+
+
+BOOK_NAMES = {"fanduel": "FanDuel", "draftkings": "DraftKings", "kalshi": "Kalshi"}
+
+
+def suggested() -> list[dict]:
+    """Tonight's suggested slips as the trials recorded them before tip-off (the first of each
+    trial's kind), each tracked leg by leg like a saved slip. Fixed at the pregame prices: the
+    payout shown is what the slip paid then, not a live quote."""
+    day = service.today().isoformat()
+    out = []
+    for offer in suggested_record.trial_offers(day):
+        payload = offer["payload"]
+        ids = [int(leg["quote_id"]) for leg in payload["legs"]]
+        entry = {"id": offer["id"], "trial": offer["trial"], "style": payload["style"],
+                 "book": payload["book"], "book_name": BOOK_NAMES.get(payload["book"], payload["book"]),
+                 "legs_count": len(ids), "pays": round(float(payload["payout"]), 2),
+                 "chance_pct": round(float(payload["probability"]) * 100, 1), "tracked": None, "error": None}
+        try:
+            entry["tracked"] = track(day, payload["book"], payload["model"], ids)
+        except (service.NotFound, ValueError) as error:
+            entry["error"] = str(error)
+        out.append(entry)
+    return out
+

@@ -136,6 +136,15 @@ def archive(payload: dict, now: dt.datetime, path: Path | None = None,
     return identifier
 
 
+def trial_offers(day: str, path: Path | None = None) -> list[dict]:
+    """The slips the trials recorded for `day`, one per trial: {"trial", "id", "payload"}."""
+    with connect(path) as db:
+        rows = db.execute("SELECT e.trial, o.id, o.payload FROM experiment e JOIN offers o ON o.id = e.offer "
+                          "WHERE e.day = ? ORDER BY e.trial", (day,)).fetchall()
+    return [{"trial": trial, "id": identifier, "payload": json.loads(payload)}
+            for trial, identifier, payload in rows]
+
+
 def grade(games: pd.DataFrame, today: dt.date, path: Path | None = None) -> int:
     complete = settlement.completed_games(games)
     results = {(int(r.player_id), pd.Timestamp(r.game_date).date().isoformat()): r

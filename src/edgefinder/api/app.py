@@ -154,6 +154,11 @@ def live_games() -> list[dict]:
     return _feed(live.board)
 
 
+@app.get("/api/live/suggested")
+def live_suggested() -> list[dict]:
+    return _feed(live.suggested)
+
+
 @app.get("/api/live/{game_id}")
 def live_game(game_id: str) -> dict:
     return _feed(lambda: live.game_detail(game_id))
