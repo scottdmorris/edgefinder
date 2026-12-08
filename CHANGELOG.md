@@ -4,6 +4,16 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Sportsbook prices stay fresh between snapshots
+
+- The scheduled job now refreshes PropLine prices on its own for games in their last four
+  hours whose newest saved price is over an hour old (and that the run is not snapshotting
+  anyway). Previously a game's prices went past the 90-minute check between the early
+  snapshot (2.5-4 hours before tip) and the late one (last 90 minutes), so its legs dropped
+  out of suggestions until someone tapped Update prices. One request covers every game, so a
+  run spends at most one; replaying Dec 6 against the archive, it would have fired on 5 runs.
+- Validation: `pytest tests` (1613 passed), plus the replay above against the real archive.
+
 ### Steady stack needs 17 of 20, and the app installs on a phone
 
 - **Steady stack is looser:** a leg now needs 17 of the player's last 20 games, not 18. On
@@ -13,7 +23,8 @@ Newest first. Dates are when the work was committed.
 - **Add to Home Screen:** a web app manifest and icons, so the app opens full screen from a
   phone's home screen.
 - **The app starts with Windows:** `install_nba_tasks.ps1` adds `EdgeFinderNbaWeb`, which runs
-  `scripts/serve_app.py` at logon and restarts it if it stops (logs to data/web_server.log).
+  `scripts/serve_app.py` at logon and checks every 5 minutes, starting it again if it stopped
+  (logs to data/web_server.log).
 
 ### The suggested slip says why it is empty
 
