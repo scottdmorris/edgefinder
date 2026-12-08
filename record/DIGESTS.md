@@ -34,3 +34,4 @@ Add a line with `python scripts/verify_record.py --write-digest`, then commit an
 | 2026-12-05 | 93070 | `4ce01a2243ac173ed9f1fe2990cc3deb691fe24f4c61850cd8bdadaadc68b0aa` |
 | 2026-12-06 | 94692 | `be9269475a0878391e1a96695cf36a1f94b8b593d18382f1c80698abe02da74d` |
 | 2026-12-07 | 98538 | `49c8d58868254769caaabfb3e1bb27aebe6a010c6015ca1722053fa2b4e8bdd8` |
+| 2026-12-08 | 101118 | `79da2ad1b8953c65d65f9f31e06166f70eff78f96ef33eb10c20b74e599ba7a1` |
