@@ -467,6 +467,60 @@ def suggest_parlays(candidates: pd.DataFrame, max_legs: int = 3, top: int = 5,
     return best
 
 
+# When no leg beats its price (the learned blend leaves the market's own chance, so the value
+# test rarely passes), the chance styles still show slips: the likeliest combinations that reach
+# the style's chance and payout, legs from any game and up to LIKELY_PER_GAME from one game
+# (priced with the measured same-game correlations). Labelled as having no edge, and never
+# recorded to a trial.
+LIKELY_POOL = 14            # C(14, 4) = 1,001 four-leg slips: a fraction of a second
+LIKELY_PER_GAME = 2
+LIKELY_WINDOW = (0.08, 0.12)    # per-leg chance range, around what the style's bar needs
+
+
+def likely_parlays(candidates: pd.DataFrame, min_chance: float, min_profit: float, max_legs: int,
+                   top: int = 5, per_game: int = LIKELY_PER_GAME,
+                   bench: frozenset[int] = frozenset()) -> pd.DataFrame:
+    """The likeliest slips that reach `min_chance` and win at least `min_profit` per $1, from
+    legs of any game, at most `per_game` from one game and one bet a player. Ranked by the
+    smallest expected loss counting the legs as independent, then the higher chance: the payout
+    here multiplies the leg prices, which a book's same-game pricing would cut, so ranking on
+    the correlated chance would favour same-game pairs for a payout the book won't give.
+    Empty if nothing reaches the bar."""
+    columns = ["Slip", "Legs", "Chance %", "Pays", "EV %", "bets"]
+    legs = candidates[candidates["Odds"].map(american_to_decimal) >= MIN_LEG_DECIMAL]
+    if bench:
+        legs = legs[~(legs["player_id"].astype(int).isin(bench) & (legs["Model %"] >= LOCK_CHANCE * 100.0))]
+    low = min_chance ** (1 / 2) - LIKELY_WINDOW[0]
+    high = min(0.97, min_chance ** (1 / max_legs) + LIKELY_WINDOW[1])
+    legs = legs[(legs["prob"] >= low) & (legs["prob"] <= high)]
+    legs = legs.sort_values(["Leg EV %", "prob"], ascending=False).drop_duplicates("player_id")
+    pool = legs[legs.groupby("event_id").cumcount() <= per_game].head(LIKELY_POOL)
+    slips = []
+    for size in range(2, max_legs + 1):
+        for combo in combinations(pool.index, size):
+            chosen = pool.loc[list(combo)]
+            if chosen["event_id"].value_counts().max() > per_game:
+                continue
+            decimals = chosen["Odds"].map(american_to_decimal)
+            if decimals.prod() - 1.0 < min_profit or chosen["prob"].prod() < min_chance * PRUNE_BELOW:
+                continue
+            try:
+                summary = correlated.summarise(to_legs(chosen, {}), fast=True)
+            except ValueError:                        # correlations that can't all hold at once
+                continue
+            if summary["joint_probability"] < min_chance:
+                continue
+            slips.append({"Slip": "  +  ".join(chosen["Leg"]), "Legs": size,
+                          "Chance %": summary["joint_probability"] * 100.0,
+                          "Pays": summary["decimal_odds"] - 1.0,
+                          "EV %": summary["ev_per_unit"] * 100.0, "bets": list(combo),
+                          "_rank": chosen["prob"].prod() * decimals.prod()})
+    if not slips:
+        return pd.DataFrame(columns=columns)
+    return (pd.DataFrame(slips).sort_values(["_rank", "Chance %"], ascending=False)
+            .drop(columns="_rank").head(top).reset_index(drop=True))
+
+
 # A "long shot" slip is many legs, not long-shot legs: the likeliest bets on the board, each
 # worth betting on its own, stacked until the payout is big. Last season's markets say this
 # loses money at real prices (docs/KALSHI_BACKTEST.md), so it is offered as a tracked paper
@@ -491,7 +545,7 @@ def long_shot_slip(candidates: pd.DataFrame, legs: int = LONG_SHOT_LEGS,
     chosen = ranked[ranked.groupby("event_id").cumcount() < per_game].head(legs)
     if len(chosen) < min_legs:
         return pd.DataFrame(columns=columns)
-    summary = correlated.summarise(to_legs(chosen, {}))
+    summary = correlated.summarise(to_legs(chosen, {}), fast=True)   # good to 1e-5; shown to 0.1%
     return pd.DataFrame([{"Slip": "  +  ".join(chosen["Leg"]), "Legs": len(chosen),
                           "Chance %": summary["joint_probability"] * 100.0,
                           "Pays": summary["decimal_odds"] - 1.0,
@@ -527,7 +581,7 @@ def steady_stack_slips(ranked: pd.DataFrame, sizes: tuple[int, ...] = STEADY_STA
         if len(usable) < size:
             break
         chosen = usable.head(size)
-        summary = correlated.summarise(to_legs(chosen, {}))
+        summary = correlated.summarise(to_legs(chosen, {}), fast=True)   # good to 1e-5; shown to 0.1%
         slips.append({"Slip": "  +  ".join(chosen["Leg"]), "Legs": size,
                       "Chance %": summary["joint_probability"] * 100.0,
                       "Pays": summary["decimal_odds"] - 1.0,

@@ -45,10 +45,13 @@ LONG_SHOT_PREVIOUS = (LONG_SHOT_V3, LONG_SHOT_V2, LONG_SHOT_V1)   # newest first
 # Steady stacks, one trial per book and size: the first stack of that size each day. Last
 # season's Kalshi markets said about even up to 10 legs (docs/STEADY_STACK_BACKTEST.md); this
 # records whether that holds live, on Kalshi and on FanDuel. v2 (2026-12-07): a leg needs 17
-# of its last 20 games instead of 18; v1's slips stay in the database.
+# of its last 20 games instead of 18; v1's slips stay in the database. v3 (2026-12-10): the
+# same rules, restarted after speed-only changes to the board code (the lock is on the files);
+# v2 recorded one night, 2026-12-08. v4 (2026-12-10): again the same rules, after more
+# speed-only changes and the likeliest-slip fallback for the other styles; v3 recorded one slip.
 STEADY_STACK_TRACKED = (3, 5, 8, 10)
 STEADY_STACK_TRIALS = {
-    (book, size): {"id": f"steady-{book}-{size}-v2", "model": "context-v2", "book": book,
+    (book, size): {"id": f"steady-{book}-{size}-v4", "model": "context-v2", "book": book,
                    "style": "Steady stack", "legs": size, "first_qualifying_slip_per_day": True,
                    "review_after_game_days": 60,
                    "success": "flat-unit return compared with the price's own estimate",

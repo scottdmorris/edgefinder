@@ -62,7 +62,7 @@ export function SuggestedSlip({ ideas, legs, sameGame, styles, style, onStyle, i
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg font-extrabold">Suggested slip</h2>
-          <div className="text-xs text-muted">{sameGame ? 'Same game' : MANY_LEGS.includes(style) ? `${style === STEADY_STACK ? 'Up to eight legs a game' : 'Up to two players a game'}${idea ? ` · ${idea.legs.length} legs` : ''}` : 'One leg per game'}{ideas && ideas.length > 1 && ` · ${(at % ideas.length) + 1} of ${ideas.length}`}</div>
+          <div className="text-xs text-muted">{sameGame ? 'Same game' : MANY_LEGS.includes(style) ? `${style === STEADY_STACK ? 'Up to eight legs a game' : 'Up to two players a game'}${idea ? ` · ${idea.legs.length} legs` : ''}` : idea?.basis === 'likeliest' ? 'Up to two legs a game' : 'One leg per game'}{ideas && ideas.length > 1 && ` · ${(at % ideas.length) + 1} of ${ideas.length}`}</div>
         </div>
         <div className="min-w-0 max-w-full">
           <Pills label="Betting style" options={styles.map((name) => ({ id: name, label: name }))}
@@ -77,6 +77,10 @@ export function SuggestedSlip({ ideas, legs, sameGame, styles, style, onStyle, i
       {idea && (
         <div key={idea.legs.join(',')} className="rise">
           {idea.from_stars && <p className="mt-2 text-xs font-bold text-good">★ Built from starred picks only.</p>}
+          {idea.basis === 'likeliest' && <p className="mt-2 rounded-lg bg-warn/10 px-3 py-2 text-xs text-warn">
+            No leg beats its price tonight, so this is the likeliest slip that reaches the {style} bar, not a value pick.
+            Expect to lose the book’s cut over time. Legs from one game are priced together, and a book’s same-game price may pay less.
+          </p>}
           <p className="mt-2 text-xs text-muted">
             Break-even hit rate: {(idea.break_even_pct ?? 100 / idea.pays).toFixed(1)}% at this payout.
             {' '}{idea.price_basis ?? 'Simulated payout from recorded leg prices'}; an actual sportsbook parlay quote may differ.

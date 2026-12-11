@@ -370,3 +370,25 @@ def test_status_confirmation_never_uses_a_different_game():
     from edgefinder.data import nba_live as live
     game = live.LiveGame("one", 1, "7:00 pm ET", 0, "", "MIL", "BOS", 0, 0)
     assert live.confirmed_status(game, {"gameId": "other", "gameStatus": 2}) == game
+
+
+def test_a_game_hours_from_tip_is_not_checked_for_an_early_start(monkeypatch):
+    import datetime as dt
+    from nba_api.live.nba.endpoints import boxscore
+    from edgefinder.data import nba_live as live
+    now = dt.datetime(2026, 12, 10, 20, tzinfo=dt.timezone.utc)
+    asked = []
+    monkeypatch.setattr(boxscore, "BoxScore", lambda gid, **kw: asked.append(gid))
+    later = live.LiveGame("later", 1, "7:00 pm ET", 0, "", "MIL", "BOS", 0, 0, tip="2026-12-11T00:00:00Z")
+    assert live._confirm_start(later, now) == later and asked == []
+    soon = live.LiveGame("soon", 1, "3:05 pm ET", 0, "", "MIL", "BOS", 0, 0, tip="2026-12-10T20:05:00Z")
+    live._confirm_start(soon, now)                                  # inside 10 minutes: checked
+    assert asked == ["soon"]
+
+
+def test_the_scoreboard_keeps_each_games_tip_time():
+    from edgefinder.data import nba_live as live
+    [game] = live.parse_scoreboard({"scoreboard": {"games": [{
+        "gameId": "g", "gameStatus": 1, "gameStatusText": "7:00 pm ET", "gameTimeUTC": "2026-12-11T00:00:00Z",
+        "awayTeam": {"teamTricode": "MIL", "score": 0}, "homeTeam": {"teamTricode": "BOS", "score": 0}}]}})
+    assert game.tip == "2026-12-11T00:00:00Z"

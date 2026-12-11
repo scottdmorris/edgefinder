@@ -29,7 +29,10 @@ def _received(fetch):
 
 
 def _scoreboard_feed() -> dict:
-    return service.cached(("live", "games"), lambda: _received(nba_live.fetch_games), FEED_SECONDS)
+    # the last read comes back at once while a new one is fetched: the page shows when it was
+    # received, and never waits on NBA's feed
+    return service.cached(("live", "games"), lambda: _received(nba_live.fetch_games), FEED_SECONDS,
+                          stale_ok=True)
 
 
 def _scoreboard() -> list[LiveGame]:

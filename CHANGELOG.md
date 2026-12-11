@@ -4,6 +4,27 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Faster style switching, slips for every style, and the trial lock
+
+- **Every style shows slips again.** Since the learned blend leaves the market's own chance, no
+  leg passes the +2% value test, so Higher hit rate, Safer, Balanced and Bigger payouts were
+  always empty. When nothing passes, they now show the likeliest slips that reach the style's
+  chance and payout (`nba_parlay.likely_parlays`): legs from any game, up to two from one game
+  (priced with the measured same-game correlations), nobody on the injury report. Ranked as if
+  the legs were independent, so a same-game correlation the book's own pricing would take back
+  isn't rewarded. Labelled "no leg beats its price" and never recorded to a trial.
+- **Faster.** Board data, the live scoreboard and box scores are served from the last build
+  while a new one is made; data files are re-read only when they change on disk; player
+  averages are cached; Steady stack and Long shot use the fast correlated chance (good to 1e-5,
+  shown to 0.1%): FanDuel Steady stack 5.2 s to 0.2 s. The live scoreboard no longer asks for
+  box scores of games hours from tip (8-10 s a call). Every style is warmed at start-up.
+  Clearing the cache (Update prices) now also drops builds still running.
+- **Steady stack trials restart as v4.** The trial lock fingerprints whole source files, so
+  speed-only edits to `service.py` froze v2 (one night, Dec 8) and v3 (one slip, Dec 10) and
+  they rejected slips until renamed.
+- Validation: `pytest` 1632 passed, `vitest` 125 passed, ruff clean; every style answered in
+  under a second after warm-up.
+
 ### Tonight's suggested slips on Live
 
 - Live lists the slips the trials recorded for tonight (the first of each kind, before tip-off,

@@ -6,6 +6,7 @@ unavailable, so every fetch turns failure into one LiveDataError the
 screen can show instead of crashing.
 """
 
+import datetime as dt
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -76,6 +77,7 @@ class LiveGame:
     home_timeouts: int = 0
     away_bonus: bool = False
     home_bonus: bool = False
+    tip: str | None = None      # scheduled tip-off, UTC ISO time, when the scoreboard lists it
 
 
 @dataclass(frozen=True)
@@ -214,7 +216,8 @@ def parse_scoreboard(payload: dict) -> list[LiveGame]:
             away_score=int(away["score"]), home_score=int(home["score"]),
             away_timeouts=int(away.get("timeoutsRemaining") or 0),
             home_timeouts=int(home.get("timeoutsRemaining") or 0),
-            away_bonus=bool(away.get("inBonus")), home_bonus=bool(home.get("inBonus"))))
+            away_bonus=bool(away.get("inBonus")), home_bonus=bool(home.get("inBonus")),
+            tip=game.get("gameTimeUTC") or None))
     return games
 
 
@@ -346,9 +349,22 @@ def fetch_games() -> list[LiveGame]:
         return list(pool.map(_confirm_start, games))
 
 
-def _confirm_start(game: LiveGame) -> LiveGame:
+CONFIRM_LEAD = dt.timedelta(minutes=10)
+
+
+def _confirm_start(game: LiveGame, now: dt.datetime | None = None) -> LiveGame:
+    """A scheduled game's own box score, which can show a tip-off the scoreboard hasn't yet.
+    Only near or after its tip time: hours out the request is wasted, and each one slowed the
+    whole scoreboard by seconds."""
     if game.status != SCHEDULED:
         return game
+    if game.tip:
+        try:
+            tip = dt.datetime.fromisoformat(game.tip.replace("Z", "+00:00"))
+        except ValueError:
+            tip = None
+        if tip is not None and (now or dt.datetime.now(dt.timezone.utc)) < tip - CONFIRM_LEAD:
+            return game
     from nba_api.live.nba.endpoints import boxscore
     try:
         payload = _fetch_payload(boxscore.BoxScore, game.game_id, root="game")["game"]

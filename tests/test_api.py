@@ -699,3 +699,38 @@ def test_each_leg_carries_its_own_last_20_record():
     assert service.recent_record(under, recent) == {"hits": 1, "games": 4}
     assert service.recent_record(rung, recent) == {"hits": 2, "games": 4}
     assert service.recent_record(over, {}) is None
+
+
+def test_a_build_running_when_the_cache_is_cleared_is_not_saved():
+    import threading
+    started, release = threading.Event(), threading.Event()
+
+    def slow():
+        started.set()
+        release.wait(5)
+        return "old prices"
+    service.clear_cache()
+    worker = threading.Thread(target=lambda: service.cached(("clear-test",), slow))
+    worker.start()
+    started.wait(5)
+    service.clear_cache()                       # Update prices lands while the old build runs
+    release.set()
+    worker.join(5)
+    assert service.cached(("clear-test",), lambda: "new prices") == "new prices"
+    service.clear_cache()
+
+
+def test_a_data_file_is_read_again_only_after_it_changes(tmp_path):
+    path = tmp_path / "ledger.csv"
+    path.write_text("a\n1\n", encoding="utf-8")
+    reads = []
+
+    def load():
+        reads.append(1)
+        return path.read_text(encoding="utf-8")
+    service.clear_cache()
+    assert service.by_file("t", (path,), load) == service.by_file("t", (path,), load) == "a\n1\n"
+    assert len(reads) == 1
+    path.write_text("a\n1\n2\n", encoding="utf-8")            # the price job appends a row
+    assert service.by_file("t", (path,), load) == "a\n1\n2\n" and len(reads) == 2
+    service.clear_cache()

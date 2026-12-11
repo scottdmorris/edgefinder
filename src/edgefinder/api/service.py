@@ -14,8 +14,10 @@ import math
 import time
 from collections.abc import Callable
 from concurrent.futures import Future
+from pathlib import Path
 from threading import Lock, Thread
 
+import numpy as np
 import pandas as pd
 
 from ..betting import correlated, odds_math
@@ -33,6 +35,7 @@ IDEAS_SHOWN = 3
 STEADY_GAMES = 20             # the same window the season backtest measured
 STEADY_MIN_RATE = 0.85         # 17 of 20: as good as 18 last season, with more legs (docs/STEADY_STACK_BACKTEST.md)
 STEADY_SHOWN = 8
+RECENT_SECONDS = 3600
 STEADY_STACK_MAX_PRICE = 0.95   # a leg priced over 95% adds under 5% to the payout
 RECOMMEND_MIN_LINES = 100     # graded lines every model priced before one is recommended
 BOOK_NAMES = {"fanduel": "FanDuel", "draftkings": "DraftKings", "kalshi": "Kalshi"}
@@ -107,16 +110,49 @@ def _fill(key: tuple, compute: Callable, seconds: float, pending: Future):
 
 
 def clear_cache() -> None:
+    """Forget every build. Builds still running finish for whoever waits on them but are not
+    saved (`_fill` saves only its own in-flight entry), so prices fetched before a refresh
+    can't land after it."""
     with _cache_lock:
         _cache.clear()
         _stale.clear()
         _inflight.clear()
+        _file_cache.clear()
 
 
 # ---- data, swappable in tests ------------------------------------------------------------------
 
+_file_cache: dict[str, tuple[tuple, object]] = {}
+
+
+def _stamp(*paths: Path) -> tuple:
+    """When each file last changed and its size; None for a file that isn't there."""
+    out = []
+    for path in paths:
+        try:
+            info = path.stat()
+            out.append((info.st_mtime_ns, info.st_size))
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+def by_file(name: str, paths: tuple[Path, ...], load: Callable):
+    """`load()`, kept until one of `paths` changes on disk. The price job writes these files a
+    few times an hour; reading the big ledgers every minute held up whichever request came first."""
+    stamp = _stamp(*paths)
+    with _cache_lock:
+        hit = _file_cache.get(name)
+    if hit is not None and hit[0] == stamp:
+        return hit[1]
+    value = load()
+    with _cache_lock:
+        _file_cache[name] = (stamp, value)
+    return value
+
+
 def load_ledger() -> pd.DataFrame:
-    return cached(("ledger",), nba_paper.load_ledger)
+    return by_file("ledger", (nba_paper.LEDGER_PATH,), nba_paper.load_ledger)
 
 
 def board_ledger() -> pd.DataFrame:
@@ -132,7 +168,7 @@ def board_ledger() -> pd.DataFrame:
         keep = [(str(e), b) not in have for e, b in
                 zip(preview["event_id"], preview["book"].fillna(nba_paper.DEFAULT_BOOK))]
         return pd.concat([ledger, preview.loc[keep]], ignore_index=True) if any(keep) else ledger
-    return cached(("board_ledger",), build)
+    return by_file("board_ledger", (nba_paper.LEDGER_PATH, nba_paper.PREVIEW_PATH), build)
 
 
 def preview_events(book: str) -> set[str]:
@@ -145,12 +181,12 @@ def preview_events(book: str) -> set[str]:
 
 
 def load_alt() -> pd.DataFrame:
-    return cached(("alt",), nba_alt.load_ledger)
+    return by_file("alt", (nba_alt.LEDGER_PATH,), nba_alt.load_ledger)
 
 
 def load_alt_stats() -> pd.DataFrame:
     """FanDuel's rebounds, assists and threes X+ rungs (the paper trial's ledger)."""
-    return cached(("alt_stats",), nba_alt_stats.load_ledger)
+    return by_file("alt_stats", (nba_alt_stats.LEDGER_PATH,), nba_alt_stats.load_ledger)
 
 
 def _add_preview(real: pd.DataFrame, preview: pd.DataFrame) -> pd.DataFrame:
@@ -163,12 +199,13 @@ def _add_preview(real: pd.DataFrame, preview: pd.DataFrame) -> pd.DataFrame:
 
 def board_alt() -> pd.DataFrame:
     """The points X+ ledger plus the noon preview's rungs, for the board only."""
-    return cached(("board_alt",), lambda: _add_preview(load_alt(), nba_alt.load_ledger(nba_alt.PREVIEW_PATH)))
+    return by_file("board_alt", (nba_alt.LEDGER_PATH, nba_alt.PREVIEW_PATH),
+                   lambda: _add_preview(load_alt(), nba_alt.load_ledger(nba_alt.PREVIEW_PATH)))
 
 
 def board_alt_stats() -> pd.DataFrame:
     """The other stats' X+ ledger plus the noon preview's rungs, for the board only."""
-    return cached(("board_alt_stats",), lambda: _add_preview(
+    return by_file("board_alt_stats", (nba_alt_stats.LEDGER_PATH, nba_alt_stats.PREVIEW_PATH), lambda: _add_preview(
         load_alt_stats(), nba_alt_stats.load_ledger(nba_alt_stats.PREVIEW_PATH)))
 
 
@@ -180,16 +217,16 @@ def _all_x_plus() -> pd.DataFrame:
 
 
 def load_moneylines() -> pd.DataFrame:
-    return cached(("moneylines",), nba_moneylines.load)
+    return by_file("moneylines", (nba_moneylines.MONEYLINES_PATH,), nba_moneylines.load)
 
 
 def load_all_books() -> pd.DataFrame:
     """Every book's archived main lines (the +EV screen's input)."""
-    return cached(("propline_all",), lambda: propline.load_snapshots(books=None))
+    return by_file("propline_all", (propline.LINES_PATH,), lambda: propline.load_snapshots(books=None))
 
 
 def load_ev_log() -> pd.DataFrame:
-    return cached(("ev_log",), ev_log.load)
+    return by_file("ev_log", (ev_log.LOG_PATH,), ev_log.load)
 
 
 def price_flags(date: str) -> pd.DataFrame:
@@ -248,8 +285,10 @@ def _num(value, digits: int = 2):
 
 
 def _averages() -> dict:
-    games = load_games()
-    return nba_parlay.player_averages(games) if not games.empty else {}
+    def build() -> dict:
+        games = load_games()
+        return nba_parlay.player_averages(games) if not games.empty else {}
+    return cached(("averages",), build, 600)          # the game log itself is kept 10 minutes
 
 
 def _minutes() -> dict[int, float]:
@@ -351,7 +390,7 @@ def candidate_rows(date: str | None, book: str | None, model: str | None) -> tup
         if not table.index.is_unique:
             raise ValueError("duplicate quote identities; refresh the recorded data")
         return table
-    table = cached(("candidates", date, book, model), identified)
+    table = cached(("candidates", date, book, model), identified, stale_ok=True)
     return table, {"date": date, "book": book, "model": model, "found": found}
 
 
@@ -377,7 +416,10 @@ def candidates(date: str | None, book: str | None, model: str | None) -> tuple[p
                                              dt.datetime.now(dt.timezone.utc), injury_report())
         # Model / Price / Both: the price screen's flag for this very side at this book, if any
         return signals.tag(enriched, price_flags(chosen["date"]), chosen["book"])
-    return cached(("enriched", chosen["date"], chosen["book"], chosen["model"]), build), chosen
+    # served like the board: once built, every slip, track and pricing request gets the last
+    # build at once instead of queueing behind a rebuild
+    return cached(("enriched", chosen["date"], chosen["book"], chosen["model"]), build,
+                  stale_ok=True), chosen
 
 
 def recent_games(date: str) -> dict[int, pd.DataFrame]:
@@ -388,7 +430,7 @@ def recent_games(date: str) -> dict[int, pd.DataFrame]:
             return {}
         before = games[games["game_date"] < pd.Timestamp(date)].sort_values("game_date")
         return {int(pid): rows.tail(STEADY_GAMES) for pid, rows in before.groupby("player_id")}
-    return cached(("recent", date), build)
+    return cached(("recent", date), build, RECENT_SECONDS)   # the game log changes once a day
 
 
 def recent_record(row: pd.Series, recent: dict[int, pd.DataFrame]) -> dict | None:
@@ -598,18 +640,20 @@ def steady_stack_order(date: str, table: pd.DataFrame) -> list[int]:
 
 
 def _steady_items(date: str, table: pd.DataFrame) -> list[dict]:
-    games = load_games()
-    if games.empty or table.empty:
+    if table.empty:
         return []
-    before = games[games["game_date"] < pd.Timestamp(date)].sort_values("game_date")
-    recent = {pid: rows.tail(STEADY_GAMES) for pid, rows in before.groupby("player_id")}
+    recent = recent_games(date)          # each player's last 20 games, built once per day
+    values: dict[tuple[int, str], np.ndarray] = {}
     found = []
     for index, row in table.iterrows():
         threshold = _threshold(row["Side"], float(row["line"]))
         last = recent.get(int(row["player_id"]))
         if threshold is None or last is None or len(last) < STEADY_GAMES:
             continue
-        hits = int((last[nba_stat_model.STATS[row["stat_key"]].column] >= threshold).sum())
+        key = (int(row["player_id"]), row["stat_key"])
+        if key not in values:
+            values[key] = last[nba_stat_model.STATS[row["stat_key"]].column].to_numpy()
+        hits = int((values[key] >= threshold).sum())
         if hits / STEADY_GAMES < STEADY_MIN_RATE:
             continue
         found.append({"leg_id": int(index), "player": row["Player"],
@@ -670,11 +714,20 @@ def _ideas(date: str, book: str, model: str, style: str, game: str | None) -> li
             max_legs=2 if style == suggestion_service.STYLE else 4,
             one_per_game=not game, bench=nba_parlay.bench_players(_averages()))
 
-    def find(legs: pd.DataFrame) -> pd.DataFrame:
+    def find(legs: pd.DataFrame, likely: bool = False) -> pd.DataFrame:
         key = tuple((int(i), float(r["Odds"]), float(r["prob"]), r.get("quality", {}).get("eligible"))
                     for i, r in legs.iterrows())
-        return cached(("ideas", chosen["date"], chosen["book"], chosen["model"], style, game, key),
-                      lambda: search(legs), 300)
+        return cached(("ideas", chosen["date"], chosen["book"], chosen["model"], style, game, likely, key),
+                      lambda: likeliest(legs) if likely else search(legs), 300)
+
+    def likeliest(legs: pd.DataFrame) -> pd.DataFrame:
+        # no edge to find: the likeliest slips at the style's bar, nobody on the injury report
+        legs = legs.loc[legs["quality"].map(lambda q: not q.get("injury")).astype(bool)]
+        one_game = bool(game)
+        return nba_parlay.likely_parlays(
+            legs, min_chance=nba_parlay.STYLES[style], min_profit=nba_parlay.MIN_PROFIT[style],
+            max_legs=2 if style == suggestion_service.STYLE else 4, top=IDEAS_SHOWN,
+            per_game=4 if one_game else nba_parlay.LIKELY_PER_GAME, bench=nba_parlay.bench_players(_averages()))
     # slips built from the starred legs first (model and price agreeing; X+ model picks), and
     # from every leg only when the stars can't make one
     many_legs = style in (nba_parlay.LONG_SHOT, nba_parlay.STEADY_STACK)
@@ -683,6 +736,9 @@ def _ideas(date: str, book: str, model: str, style: str, game: str | None) -> li
     from_stars = not slips.empty
     if slips.empty:
         slips = find(pool)
+    likely = slips.empty and not many_legs and not pool.empty
+    if likely:
+        slips = find(pool, likely=True)
     result = []
     now = dt.datetime.now(dt.timezone.utc)
     preview = preview_events(chosen["book"])
@@ -691,11 +747,13 @@ def _ideas(date: str, book: str, model: str, style: str, game: str | None) -> li
         probability, payout = float(row["Chance %"]) / 100, float(row["Pays"]) + 1
         from_preview = bool(preview) and "event_id" in table.columns and bool(
             preview & set(table.loc[ids, "event_id"].astype(str)))
-        tracked = None if from_preview else suggestion_service.archive_idea(
+        # the likeliest slips have no edge and follow no trial's rules: never recorded
+        tracked = None if from_preview or likely else suggestion_service.archive_idea(
             chosen, style, game, table, ids, probability, payout, now)
         result.append({"legs": ids, "chance_pct": _num(probability * 100, 1), "pays": _num(payout, 2),
                        "ev_pct": _num(row["EV %"], 1), "tracked_id": tracked,
                        "break_even_pct": _num(100 / payout, 1), "from_stars": from_stars,
+                       "basis": "likeliest" if likely else "value",
                        "price_basis": "Simulated payout from recorded leg prices"})
     return result
 

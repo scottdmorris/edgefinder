@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from ..data import nba_live, propline
+from ..tracking import nba_parlay
 from . import ev, live, players, record, review, service, showcase, teams
 
 WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
@@ -28,7 +29,7 @@ MAX_LEGS = 12
 MAX_STAKE = 100_000
 
 WARM_BOOKS = ("fanduel", "kalshi")
-WARM_STYLES = ("Higher hit rate", "Steady stack")
+WARM_STYLES = tuple(nba_parlay.STYLES)     # every style, so tapping one never waits on a build
 
 
 def warm_up() -> None:

@@ -99,4 +99,4 @@ def test_steady_stack_trials_take_one_stack_per_book_size_and_day():
     stale = trial | {"legs": [dict(leg, evidence={"eligible": False}) for leg in trial["legs"]]}
     assert sr.archive(stale, NOW, experiment=spec["id"]) is None
     steady = {row["id"]: row for row in sr.summary()["steady"]}
-    assert steady[spec["id"]]["offered"] == 1 and steady["steady-fanduel-3-v2"]["offered"] == 0
+    assert steady[spec["id"]]["offered"] == 1 and steady["steady-fanduel-3-v4"]["offered"] == 0

@@ -134,7 +134,9 @@ export type XPlusRecord = { model: string; wins: number; losses: number; units: 
 export type Idea = { legs: number[]; chance_pct: number; pays: number; ev_pct: number;
   tracked_id?: string | null; break_even_pct?: number; price_basis?: string
   /** built from the starred legs only (the board's ★), not the whole slate */
-  from_stars?: boolean }
+  from_stars?: boolean
+  /** "value": every leg beats its price; "likeliest": no leg did, so the likeliest slip at the style's bar */
+  basis?: 'value' | 'likeliest' }
 
 export type SlipPrice = {
   legs: number

@@ -123,3 +123,13 @@ it('says when old prices are why nothing qualifies, and how to refresh them', ()
   render(<SuggestedSlip {...base} ideas={[]} open={[]} />)
   expect(screen.getByText(/Every game on this day has started/)).toBeTruthy()
 })
+
+it('labels a likeliest slip as no value pick and says legs can share a game', () => {
+  render(<SuggestedSlip {...base} ideas={[{ ...ideas[0], basis: 'likeliest' }]} />)
+  expect(screen.getByText(/No leg beats its price tonight/)).toBeTruthy()
+  expect(screen.getByText(/Up to two legs a game/)).toBeTruthy()
+  cleanup()
+  render(<SuggestedSlip {...base} ideas={[{ ...ideas[0], basis: 'value' }]} />)
+  expect(screen.queryByText(/No leg beats its price tonight/)).toBeNull()
+  expect(screen.getByText(/One leg per game/)).toBeTruthy()
+})
