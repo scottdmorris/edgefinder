@@ -1,5 +1,6 @@
 import datetime as dt
 import json
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -100,3 +101,45 @@ def test_steady_stack_trials_take_one_stack_per_book_size_and_day():
     assert sr.archive(stale, NOW, experiment=spec["id"]) is None
     steady = {row["id"]: row for row in sr.summary()["steady"]}
     assert steady[spec["id"]]["offered"] == 1 and steady["steady-fanduel-3-v4"]["offered"] == 0
+
+
+# ---- the trial lock covers the rules only --------------------------------------------------------
+
+def test_a_speed_or_display_setting_leaves_the_lock_alone_but_a_rule_change_trips_it(monkeypatch):
+    from edgefinder.api import service
+    from edgefinder.tracking import nba_parlay
+    spec = sr.STEADY_STACK_TRIALS[("kalshi", 3)]
+    with sr.connect() as db:
+        sr.freeze_protocol(db, spec)
+    monkeypatch.setattr(nba_parlay, "LIKELY_POOL", 99)           # not a trial rule
+    monkeypatch.setattr(service, "CACHE_SECONDS", 1)
+    with sr.connect() as db:
+        sr.freeze_protocol(db, spec)
+    monkeypatch.setattr(service, "STEADY_MIN_RATE", 0.8)         # a trial rule
+    with sr.connect() as db, pytest.raises(ValueError, match="rules changed"):
+        sr.freeze_protocol(db, spec)
+
+
+def test_the_fingerprint_covers_every_listed_rule_and_is_stable():
+    first = sr.rules_fingerprint()
+    assert first == sr.rules_fingerprint()
+    assert "api.service.slip_pool" in first and "betting/correlated.py" in first
+    assert len(first) == sum(map(len, sr.RULE_FUNCTIONS.values())) + sum(
+        map(len, sr.RULE_CONSTANTS.values())) + len(sr.RULE_FILES)
+
+
+def test_a_legacy_lock_moves_only_when_its_file_hashes_match():
+    import hashlib
+    spec = sr.STEADY_STACK_TRIALS[("fanduel", 5)]
+    texts = {name: f"text of {name}" for name in sr.LEGACY_RECIPE_FILES}
+    legacy = {Path(name).name: hashlib.sha256(text.encode()).hexdigest() for name, text in texts.items()}
+    other = sr.STEADY_STACK_TRIALS[("fanduel", 8)]
+    with sr.connect() as db:
+        db.execute("INSERT INTO protocol VALUES (?, ?)", (spec["id"], json.dumps(spec | {"recipe_sha256": legacy})))
+        db.execute("INSERT INTO protocol VALUES (?, ?)", (other["id"], json.dumps(
+            other | {"recipe_sha256": legacy | {"service.py": "different"}})))
+    assert sr.upgrade_legacy_locks(texts) == [spec["id"]]
+    with sr.connect() as db:
+        sr.freeze_protocol(db, spec)                              # now on the rules fingerprint
+        with pytest.raises(ValueError):
+            sr.freeze_protocol(db, other)                         # never moved: still rejects

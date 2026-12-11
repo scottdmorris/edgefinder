@@ -4,6 +4,23 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### The trial lock covers the rules, not whole files
+
+- Trials now lock a fingerprint of what their slips depend on (`suggested_record`:
+  `RULE_FUNCTIONS`, `RULE_CONSTANTS`, `RULE_FILES`; 54 items): the functions that build,
+  judge, pool, price and record legs and slips, their thresholds, the correlation math and the
+  fitted model files. Caching, speed and display edits no longer freeze every trial. The pool
+  filter moved out of `service._ideas` into `slip_pool` so it can be covered on its own.
+- The live Steady stack v4 trials moved to the new lock with `upgrade_legacy_locks`, only after
+  their stored file hashes matched the files at `ef2e385` exactly (backup:
+  `data/suggested_slips.sqlite3.bak-2026-12-10`).
+- When the slips shown use a game priced only by the noon preview, the trial records the same
+  style built from fully priced games instead, as before the preview existed. On big nights
+  every FanDuel Steady stack trial had been skipped.
+- The likeliest-slip fallback uses eligible legs only (a fresh price and a known tip).
+- Validation: `pytest` 1636 passed, ruff clean; after the move every current trial accepts the
+  code, and tonight all eight Steady stack v4 trials recorded with no lock errors.
+
 ### Faster style switching, slips for every style, and the trial lock
 
 - **Every style shows slips again.** Since the learned blend leaves the market's own chance, no

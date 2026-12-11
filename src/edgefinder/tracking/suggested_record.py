@@ -76,24 +76,107 @@ def connect(path: Path | None = None):
         db.close()
 
 
+# What a trial's slips depend on, and nothing else: the functions that pick and price its legs
+# and build its slips, the thresholds they read, and the fitted model files. Caching, speed and
+# display code can change freely; a change to any of these needs a new trial id. (Until
+# 2026-12-10 the lock hashed whole source files, so any edit at all froze every trial.)
+RULE_FUNCTIONS = {
+    "tracking.nba_parlay": ["all_candidates", "candidate_legs", "_over_under_rows", "_x_plus_rows",
+                            "_x_plus_stat_rows", "_leg_row", "to_legs", "suggest_parlays",
+                            "_worthwhile_legs", "long_shot_slip", "steady_stack_slips", "bench_players"],
+    "tracking.nba_paper": ["blend_weights", "model_weight", "passes_guardrails"],
+    "tracking.quote_evidence": ["assess"],
+    "api.suggestion_service": ["enrich", "injury_note", "archive_idea"],
+    "api.service": ["slip_pool", "steady_stack_order", "_steady_items", "_threshold", "starred_mask",
+                    "_started"],
+}
+RULE_CONSTANTS = {
+    "tracking.nba_parlay": ["SUGGESTION_POOL", "SAME_GAME_POOL", "PRUNE_BELOW", "MIN_LEG_DECIMAL",
+                            "MIN_LEG_EV", "BENCH_MINUTES", "LOCK_CHANCE", "STYLES", "MIN_PROFIT",
+                            "REAL_LEG_DECIMAL", "LONG_SHOT_LEGS", "LONG_SHOT_MIN_LEGS",
+                            "LONG_SHOT_PER_GAME", "STEADY_STACK_SIZES", "STEADY_STACK_PER_PLAYER",
+                            "STEADY_STACK_PER_GAME"],
+    "tracking.nba_paper": ["MODEL_WEIGHT", "MIN_MODEL_P", "MAX_DISAGREEMENT"],
+    "tracking.quote_evidence": ["MAX_PRICE_AGE_MINUTES", "MIN_HISTORY", "MAX_MINUTES_CV"],
+    "api.service": ["STEADY_GAMES", "STEADY_MIN_RATE", "STEADY_STACK_MAX_PRICE"],
+}
+# small files whose every line is a rule: the correlation math, recalibration and fitted weights
+RULE_FILES = ["betting/correlated.py", "models/nba_recalibration.py", "models/recalibration.json",
+              "models/blend_weights.json"]
+PACKAGE = Path(__file__).resolve().parents[1]
+
+
+def _plain(value):
+    """A constant as JSON that is the same on every run (sets sorted, tuples as lists)."""
+    if isinstance(value, dict):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, (set, frozenset)):
+        return sorted(_plain(v) for v in value)
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    return value
+
+
+def rules_fingerprint() -> dict[str, str]:
+    """A hash of each rule the trials depend on (see RULE_FUNCTIONS, RULE_CONSTANTS, RULE_FILES)."""
+    import importlib
+    import inspect
+    out = {}
+    for module_name in sorted(set(RULE_FUNCTIONS) | set(RULE_CONSTANTS)):
+        module = importlib.import_module(f"edgefinder.{module_name}")
+        for name in RULE_FUNCTIONS.get(module_name, []):
+            source = inspect.getsource(getattr(module, name)).replace("\r\n", "\n")
+            out[f"{module_name}.{name}"] = hashlib.sha256(source.encode()).hexdigest()
+        for name in RULE_CONSTANTS.get(module_name, []):
+            value = json.dumps(_plain(getattr(module, name)), sort_keys=True)
+            out[f"{module_name}.{name}"] = hashlib.sha256(value.encode()).hexdigest()
+    for relative in RULE_FILES:
+        text = (PACKAGE / relative).read_text(encoding="utf-8").replace("\r\n", "\n")
+        out[relative] = hashlib.sha256(text.encode()).hexdigest()
+    return out
+
+
+def _protocol(spec: dict) -> str:
+    return json.dumps(spec | {"rules_sha256": rules_fingerprint()}, sort_keys=True)
+
+
 def freeze_protocol(db: sqlite3.Connection, spec: dict | None = None) -> None:
     """Reject new trial entries after a rule change; old results remain readable/gradable."""
     spec = spec or EXPERIMENT
-    recipe_files = [Path(__file__).with_name("nba_parlay.py"),
-                    Path(__file__).parents[1] / "models" / "recalibration.json",
-                    Path(__file__).parents[1] / "models" / "blend_weights.json",
-                    Path(__file__).with_name("quote_evidence.py"),
-                    Path(__file__).parents[1] / "api" / "suggestion_service.py",
-                    Path(__file__).parents[1] / "api" / "service.py",
-                    Path(__file__).parents[1] / "betting" / "correlated.py",
-                    Path(__file__).parents[1] / "models" / "nba_recalibration.py"]
-    hashes = {p.name: hashlib.sha256(p.read_text(encoding="utf-8").encode()).hexdigest() for p in recipe_files}
-    protocol = json.dumps(spec | {"recipe_sha256": hashes}, sort_keys=True)
+    protocol = _protocol(spec)
     db.execute("INSERT OR IGNORE INTO protocol VALUES (?, ?)", (spec["id"], protocol))
     stored = db.execute("SELECT payload FROM protocol WHERE id=?", (spec["id"],)).fetchone()[0]
     if stored == protocol:
         return
     raise ValueError("Experiment rules changed: use a new experiment ID")
+
+
+LEGACY_RECIPE_FILES = ["tracking/nba_parlay.py", "models/recalibration.json", "models/blend_weights.json",
+                       "tracking/quote_evidence.py", "api/suggestion_service.py", "api/service.py",
+                       "betting/correlated.py", "models/nba_recalibration.py"]
+
+
+def upgrade_legacy_locks(files_at_lock: dict[str, str], path: Path | None = None) -> list[str]:
+    """Move current trials locked the old way (whole-file hashes) to the rules fingerprint.
+
+    `files_at_lock` is each legacy recipe file's text as it was when those trials locked (for
+    example from the commit that was running), keyed like LEGACY_RECIPE_FILES. A trial moves
+    only when its stored hashes match those texts exactly and its spec is unchanged; the caller
+    vouches that the current rules are those files' rules (the move was made with no rule
+    change). Returns the trial ids moved."""
+    hashes = {Path(name).name: hashlib.sha256(text.encode()).hexdigest() for name, text in files_at_lock.items()}
+    moved = []
+    with connect(path) as db:
+        for identifier, payload in db.execute("SELECT id, payload FROM protocol").fetchall():
+            stored = json.loads(payload)
+            spec = EXPERIMENTS.get(identifier)
+            if spec is None or "recipe_sha256" not in stored:
+                continue
+            if stored["recipe_sha256"] != hashes or {k: v for k, v in stored.items() if k != "recipe_sha256"} != spec:
+                continue
+            db.execute("UPDATE protocol SET payload=? WHERE id=?", (_protocol(spec), identifier))
+            moved.append(identifier)
+    return moved
 
 
 def _qualifies(payload: dict, spec: dict) -> bool:

@@ -97,9 +97,29 @@ def test_a_slip_with_a_preview_leg_is_never_archived_to_a_trial(monkeypatch):
     monkeypatch.setattr(service, "preview_events", lambda book: {"e0"})
     service.clear_cache()
     [idea] = service.ideas(None, "kalshi", None, "Long shot")
-    assert idea["tracked_id"] is None and archived == []
+    assert idea["tracked_id"] is None                       # the shown slip used a preview leg
+    assert all("e0" not in set(table.loc[a[4], "event_id"]) for a in archived)   # never recorded
     monkeypatch.setattr(service, "preview_events", lambda book: set())
+    archived.clear()
     service.clear_cache()
     [idea] = service.ideas(None, "kalshi", None, "Long shot")
     assert idea["tracked_id"] == "id" and len(archived) == 1
+    service.clear_cache()
+
+
+def test_the_trial_records_a_slip_from_fully_priced_games_when_the_shown_one_uses_the_preview(monkeypatch):
+    from test_long_shot import board
+    table = board().assign(quality=[{"eligible": True}] * 18, Game="G", tip="2099-11-24T00:00:00Z")
+    monkeypatch.setattr(service, "candidates", lambda *a: (table, {"date": "2099-11-23", "book": "kalshi",
+                                                                   "model": "context-v2"}))
+    monkeypatch.setattr(service, "_choose", lambda *a: ("2099-11-23", "kalshi", "context-v2", {}))
+    monkeypatch.setattr(service, "_averages", dict)
+    monkeypatch.setattr(service, "_tips", dict)
+    archived = []
+    monkeypatch.setattr(service.suggestion_service, "archive_idea", lambda *a: archived.append(a[4]) or "id")
+    monkeypatch.setattr(service, "preview_events", lambda book: {"e0"})
+    service.clear_cache()
+    [shown] = service.ideas(None, "kalshi", None, "Long shot")
+    assert shown["tracked_id"] is None                         # the shown slip uses game e0's preview
+    assert len(archived) == 1 and "e0" not in set(table.loc[archived[0], "event_id"])
     service.clear_cache()

@@ -687,19 +687,9 @@ def _ideas(date: str, book: str, model: str, style: str, game: str | None) -> li
     table, chosen = candidates(date, book, model)
     if game and not (table["Game"] == game).any():
         raise NotFound(f"no game {game[:80]!r} on this board")
-    pool = table if not game else table[table["Game"] == game]
-    # a game that has tipped off has no pregame prices left to bet: never suggest its legs
-    if "event_id" in pool.columns:
-        tips = _tips()
-        started = {e for e in pool["event_id"].astype(str).unique() if _started(tips.get(e))}
-        pool = pool[~pool["event_id"].astype(str).isin(started)]
+    pool = slip_pool(table, game, style, _tips() if "event_id" in table.columns else {})
     if pool.empty:
         return []
-    if style in (suggestion_service.STYLE, nba_parlay.LONG_SHOT, nba_parlay.STEADY_STACK):
-        pool = pool.loc[pool["quality"].map(lambda q: q["eligible"]).astype(bool)]
-    if style in (nba_parlay.LONG_SHOT, nba_parlay.STEADY_STACK):
-        # one player who sits sinks the whole stack: anyone on the injury report is left out
-        pool = pool.loc[pool["quality"].map(lambda q: not q.get("injury")).astype(bool)]
 
     def search(legs: pd.DataFrame) -> pd.DataFrame:
         if style == nba_parlay.STEADY_STACK:   # many legs across games; not built for one game
@@ -721,8 +711,9 @@ def _ideas(date: str, book: str, model: str, style: str, game: str | None) -> li
                       lambda: likeliest(legs) if likely else search(legs), 300)
 
     def likeliest(legs: pd.DataFrame) -> pd.DataFrame:
-        # no edge to find: the likeliest slips at the style's bar, nobody on the injury report
-        legs = legs.loc[legs["quality"].map(lambda q: not q.get("injury")).astype(bool)]
+        # no edge to find: the likeliest slips at the style's bar, from eligible legs (a fresh
+        # price, a known tip) with nobody on the injury report
+        legs = legs.loc[legs["quality"].map(lambda q: q["eligible"] and not q.get("injury")).astype(bool)]
         one_game = bool(game)
         return nba_parlay.likely_parlays(
             legs, min_chance=nba_parlay.STYLES[style], min_profit=nba_parlay.MIN_PROFIT[style],
@@ -755,7 +746,37 @@ def _ideas(date: str, book: str, model: str, style: str, game: str | None) -> li
                        "break_even_pct": _num(100 / payout, 1), "from_stars": from_stars,
                        "basis": "likeliest" if likely else "value",
                        "price_basis": "Simulated payout from recorded leg prices"})
+    # a shown slip that leans on the noon preview can't go to a trial; the trial follows what
+    # the board would offer from fully priced games alone, as it did before the preview existed
+    skipped = preview and not likely and "event_id" in pool.columns and any(
+        preview & set(table.loc[r["legs"], "event_id"].astype(str)) for r in result)
+    if skipped:
+        priced = pool[~pool["event_id"].astype(str).isin(preview)]
+        if not priced.empty:
+            for _, row in find(priced).iterrows():
+                ids = [int(i) for i in row["bets"]]
+                suggestion_service.archive_idea(chosen, style, game, table, ids, float(row["Chance %"]) / 100,
+                                                float(row["Pays"]) + 1, now)
     return result
+
+
+def slip_pool(table: pd.DataFrame, game: str | None, style: str, tips: dict[str, str]) -> pd.DataFrame:
+    """The legs a style may build from: the chosen game's (or every game's), none from a game
+    that has tipped off, only eligible legs for the trial styles, and nobody on the injury
+    report for the many-leg stacks. Part of the trials' locked rules (suggested_record)."""
+    pool = table if not game else table[table["Game"] == game]
+    # a game that has tipped off has no pregame prices left to bet: never suggest its legs
+    if "event_id" in pool.columns:
+        started = {e for e in pool["event_id"].astype(str).unique() if _started(tips.get(e))}
+        pool = pool[~pool["event_id"].astype(str).isin(started)]
+    if pool.empty:
+        return pool
+    if style in (suggestion_service.STYLE, nba_parlay.LONG_SHOT, nba_parlay.STEADY_STACK):
+        pool = pool.loc[pool["quality"].map(lambda q: q["eligible"]).astype(bool)]
+    if style in (nba_parlay.LONG_SHOT, nba_parlay.STEADY_STACK):
+        # one player who sits sinks the whole stack: anyone on the injury report is left out
+        pool = pool.loc[pool["quality"].map(lambda q: not q.get("injury")).astype(bool)]
+    return pool
 
 
 def starred_mask(table: pd.DataFrame) -> pd.Series:

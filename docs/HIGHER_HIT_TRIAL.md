@@ -16,9 +16,13 @@ later suggestions cannot replace it because their outcome looks better.
   main-line number. No verified injury-report requirement: that evidence is not captured.
 - No slip is a valid outcome of the selection rules. Never loosen rules to fill a day.
 - Trigger: each early snapshot cycle, and Higher hit rate suggestions offered in the app.
-- The SQLite archive freezes the protocol and hashes of the selection, calibration,
-  quality and integration code. Rule changes require a new experiment ID. Original
-  offered payloads cannot be updated; settlement is stored separately.
+- The SQLite archive freezes the protocol and a fingerprint of the rules every trial depends
+  on (`suggested_record.rules_fingerprint`): the functions that build the candidate legs,
+  judge their quality and eligibility, pick the pool and build and record the slips, the
+  thresholds they read, the correlation math and the fitted recalibration and blend weights.
+  Rule changes require a new experiment ID; caching, speed and display code can change
+  without one. (Until 2026-12-10 it hashed whole source files, so any edit froze the trials.)
+  Original offered payloads cannot be updated; settlement is stored separately.
 
 ## Scoring
 
