@@ -49,13 +49,15 @@ export function Parlay() {
     window.scrollTo({ top: 0 })                // a new page, like a sportsbook's game screen
   }
   const [style, setStyle] = useState('Higher hit rate')
-  const [ideas, setIdeas] = useState<Idea[] | null>(null)
+  const [ideaRequest, setIdeaRequest] = useState(0)
+  const [suggestions, setSuggestions] = useState<{ key: string; ideas: Idea[]; error?: string } | null>(null)
   const [refresh, setRefresh] = useState(0)
   const [loading, setLoading] = useState(false)
   const [loadedAt, setLoadedAt] = useState<string | null>(null)
   const [choosing, setChoosing] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [updateNote, setUpdateNote] = useState<string | null>(null)
+  const [now, setNow] = useState(Date.now)
   // fresh prices for every game still to start: Kalshi's from Kalshi, a sportsbook's from PropLine
   const updatePrices = (date: string, book: string) => {
     setUpdating(true)
@@ -72,7 +74,14 @@ export function Parlay() {
   useEffect(() => {
     let live = true
     setLoading(true)
-    api.board(market).then((b) => { if (live) { setBoard(b); setBoardRevision((n) => n + 1); setError(null); setLoadedAt(new Date().toLocaleTimeString()) } })
+    api.board(market).then((b) => {
+      if (!live) return
+      setBoard(b)
+      setBoardRevision((n) => n + 1)
+      setError(null)
+      setNow(Date.now())
+      setLoadedAt(new Date().toLocaleTimeString())
+    })
       .catch((e: Error) => live && setError(e.message))
       .finally(() => { if (live) setLoading(false) })
     return () => { live = false }
@@ -86,29 +95,42 @@ export function Parlay() {
   const slip = useSlip(marketKey, legsById)
   // a game from an old link that is not on this day's board falls back to the games list
   const activeGame = board?.games.some((g) => g.game === game) ? game : ALL
+  const suggestionKey = `${marketKey}|${boardRevision}|${style}|${activeGame}|${ideaRequest}`
 
   useEffect(() => {
     if (!board) return
     let live = true
-    setIdeas(null)
-    api.ideas(chosen, style, activeGame === ALL ? undefined : activeGame).then((i) => live && setIdeas(i))
-      .catch(() => live && setIdeas([]))
+    api.ideas(chosen, style, activeGame === ALL ? undefined : activeGame)
+      .then((ideas) => live && setSuggestions({ key: suggestionKey, ideas }))
+      .catch((e: Error) => live && setSuggestions({ key: suggestionKey, ideas: [], error: e.message }))
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [board, style, activeGame])
+  }, [board, suggestionKey])
+
+  useEffect(() => {
+    if (!board) return
+    const next = Math.min(...board.games.flatMap(({ tip, started }) => {
+      const time = tip ? Date.parse(tip) : NaN
+      return !started && time > now ? [time] : []
+    }))
+    if (!Number.isFinite(next)) return
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(1, next - Date.now()))
+    return () => clearTimeout(timer)
+  }, [board, now])
 
   if (error && !board) return <Empty title="Couldn't load the lines" hint={error} />
   if (!board) return <Loading />
 
-  const chosenGame = board.games.find((g) => g.game === activeGame)
+  const games = board.games.map((game) => ({ ...game, started: game.started || (!!game.tip && Date.parse(game.tip) <= now) }))
+    .sort((a, b) => Number(a.started) - Number(b.started))
+  const chosenGame = games.find((g) => g.game === activeGame)
   const shown = legs.filter((l) => !chosenGame || l.game === chosenGame.game)
   const otherBook = board.books.find((b) => b.id === 'kalshi' && b.id !== board.book)
     ?? board.books.find((b) => b.id !== board.book)
   const model = board.models.find((m) => m.id === board.model)
   // games that have tipped off: their pregame prices are gone, so nothing in them is offered
-  const startedGames = new Set(board.games.filter((g) => g.started).map((g) => g.game))
+  const startedGames = new Set(games.filter((g) => g.started).map((g) => g.game))
   const quick = topPicks(shown, startedGames, TOP_PICKS).map(quickAdd)
-  const games = [...board.games].sort((a, b) => Number(!!a.started) - Number(!!b.started))   // open games first
   const openGames = games.filter((g) => !g.started)
   const doneGames = games.filter((g) => g.started)
   const startedOnSlip = slip.legs.map((id) => legsById.get(id)).filter((l): l is Leg => !!l && startedGames.has(l.game))
@@ -116,22 +138,28 @@ export function Parlay() {
     [g.game, countPicks(legs.filter((l) => l.game === g.game))]))
 
   // the suggested slip: first on the all-games page, after the props once a game is open
+  const currentSuggestions = suggestions?.key === suggestionKey ? suggestions : null
+  const ideas = currentSuggestions?.ideas.filter((idea) => idea.legs.every((id) => !startedGames.has(legsById.get(id)?.game ?? ''))) ?? null
   const suggested = (
     <SuggestedSlip key={`${marketKey}|${activeGame}|${style}`} ideas={ideas} legs={legsById} sameGame={!!chosenGame}
       started={!!chosenGame?.started} open={shown.filter((l) => !startedGames.has(l.game))}
+      error={currentSuggestions?.error} onRetry={() => setIdeaRequest((n) => n + 1)} onAllGames={() => setGame(ALL)}
       styles={board.styles} style={style} onStyle={setStyle} inUse={slip.legs} onUse={slip.set} />
   )
 
   return (
     <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-8">
       <div className="min-w-0">
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <h1 className="text-2xl font-black tracking-tight sm:text-3xl">Build a parlay</h1>
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-4">
+          <div>
+            <h1 className="text-3xl font-black tracking-tight sm:text-4xl">Build a parlay</h1>
+            <p className="mt-1.5 text-sm text-muted">{openGames.length} {openGames.length === 1 ? 'game' : 'games'} before tip-off</p>
+          </div>
           <div className="flex items-center gap-2">
             <button type="button" disabled={loading} onClick={() => setRefresh((n) => n + 1)}
               title={loadedAt ? `Loaded ${loadedAt}` : undefined}
               className="min-h-10 rounded-full border border-line px-3 text-xs font-semibold text-muted hover:border-line-strong hover:text-text">
-              {loading ? 'Refreshing…' : `↻ ${loadedAt ?? 'Refresh'}`}
+              {loading ? 'Refreshing…' : 'Refresh board'}
             </button>
             <button type="button" disabled={updating} onClick={() => updatePrices(board.date, board.book)}
               title={board.book === 'kalshi' ? 'Fetches every game’s latest Kalshi prices (free).' : 'Fetches every game’s latest sportsbook prices (one PropLine request).'}
@@ -151,7 +179,7 @@ export function Parlay() {
               className="min-h-9 rounded-full border border-line px-3 text-xs font-semibold hover:border-line-strong">{i === 1 ? <BookBadge book={board.book} /> : text}</button>
           ))}
           <button type="button" aria-expanded={choosing} onClick={() => setChoosing((open) => !open)}
-            className="min-h-9 px-2 text-xs font-semibold text-muted underline hover:text-text">{choosing ? 'Done' : 'Change'}</button>
+            className="min-h-9 px-2 text-xs font-semibold text-muted underline hover:text-text">{choosing ? 'Done' : 'Board settings'}</button>
         </div>
         {choosing && (
           <div className="rise mt-3 space-y-4 rounded-2xl border border-line bg-raised p-4">
@@ -219,7 +247,7 @@ export function Parlay() {
         ) : (
           <>
             {openGames.length > 0 && <TopPicks items={quick} selected={slip.legs} toggle={slip.toggle} />}
-            <Section title="Games" aside={openGames.length ? 'Tap a game for its props' : undefined}>
+            <Section title="Browse games" aside={openGames.length ? 'Tap a game for its props' : undefined}>
               {openGames.length
                 ? <GameCards games={openGames} value={game} onChange={setGame} layout="list" picks={picksByGame} />
                 : <AllStarted day={board.day_label} />}

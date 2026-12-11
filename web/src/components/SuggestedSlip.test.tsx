@@ -42,6 +42,29 @@ it('says when the suggestion is already the slip, and switches style', () => {
   expect(onStyle).toHaveBeenCalledWith('Safer')
 })
 
+it('keeps existing selections until replacement is confirmed', () => {
+  const onUse = vi.fn()
+  render(<SuggestedSlip {...base} ideas={ideas} inUse={[3]} onUse={onUse} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Replace your slip' }))
+  expect(onUse).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('button', { name: 'Confirm replacement' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Replace your slip' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm replacement' }))
+  expect(onUse).toHaveBeenCalledWith([1, 2])
+})
+
+it('offers a retry for a failed request and skips suggestions with missing legs', () => {
+  const onRetry = vi.fn()
+  const { rerender } = render(<SuggestedSlip {...base} ideas={[]} error="Request timed out" onRetry={onRetry} />)
+  expect(screen.getByRole('alert').textContent).toContain('Request timed out')
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(onRetry).toHaveBeenCalledOnce()
+  rerender(<SuggestedSlip {...base} ideas={[{ ...ideas[0], legs: [1, 99] }, ideas[1]]} />)
+  expect(screen.getByText('Third Player')).toBeTruthy()
+  expect(screen.queryByText('First Player')).toBeNull()
+})
+
 it('explains an empty result instead of showing a blank card', () => {
   render(<SuggestedSlip {...base} ideas={[]} />)
   expect(screen.getByText(/No qualifying slip in this style right now/)).toBeTruthy()
@@ -126,10 +149,10 @@ it('says when old prices are why nothing qualifies, and how to refresh them', ()
 
 it('labels a likeliest slip as no value pick and says legs can share a game', () => {
   render(<SuggestedSlip {...base} ideas={[{ ...ideas[0], basis: 'likeliest' }]} />)
-  expect(screen.getByText(/No leg beats its price tonight/)).toBeTruthy()
+  expect(screen.getByText(/No modelled edge/)).toBeTruthy()
   expect(screen.getByText(/Up to two legs a game/)).toBeTruthy()
   cleanup()
   render(<SuggestedSlip {...base} ideas={[{ ...ideas[0], basis: 'value' }]} />)
-  expect(screen.queryByText(/No leg beats its price tonight/)).toBeNull()
+  expect(screen.queryByText(/No modelled edge/)).toBeNull()
   expect(screen.getByText(/One leg per game/)).toBeTruthy()
 })

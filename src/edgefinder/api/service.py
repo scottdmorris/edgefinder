@@ -679,10 +679,21 @@ def ideas(date: str | None, book: str | None, model: str | None, style: str,
     if style not in nba_parlay.STYLES:
         raise NotFound(f"unknown style {style}")
     # the board data says which day, book and model these are (cached, so this is quick)
-    _, chosen = candidates(date, book, model)
+    table, chosen = candidates(date, book, model)
     date, book, model = chosen["date"], chosen["book"], chosen["model"]
-    return cached(("ideas_view", date, book, model, style, game),
-                  lambda: _ideas(date, book, model, style, game), stale_ok=True)
+    suggestions = cached(("ideas_view", date, book, model, style, game),
+                         lambda: _ideas(date, book, model, style, game), stale_ok=True)
+    if not suggestions:
+        return suggestions
+    live_ids = table.index.intersection({leg for idea in suggestions for leg in idea["legs"]})
+    current = table.loc[live_ids]
+    tips = current["tip"].dropna() if "tip" in current.columns else {}
+    blocked = {leg for leg, tip in tips.items() if _started(tip)}
+    unavailable = {leg for leg, quality in current["quality"].items()
+                   if not quality["eligible"] or quality.get("injury")} if "quality" in current.columns else set()
+    return [idea for idea in suggestions if all(
+        leg in live_ids and leg not in blocked and (idea["basis"] != "likeliest" or leg not in unavailable)
+        for leg in idea["legs"])]
 
 
 def _ideas(date: str, book: str, model: str, style: str, game: str | None) -> list[dict]:
@@ -713,9 +724,6 @@ def _ideas(date: str, book: str, model: str, style: str, game: str | None) -> li
                       lambda: likeliest(legs) if likely else search(legs), 300)
 
     def likeliest(legs: pd.DataFrame) -> pd.DataFrame:
-        # no edge to find: the likeliest slips at the style's bar, from eligible legs (a fresh
-        # price, a known tip) with nobody on the injury report
-        legs = legs.loc[legs["quality"].map(lambda q: q["eligible"] and not q.get("injury")).astype(bool)]
         one_game = bool(game)
         return nba_parlay.likely_parlays(
             legs, min_chance=nba_parlay.STYLES[style], min_profit=nba_parlay.MIN_PROFIT[style],
@@ -731,7 +739,8 @@ def _ideas(date: str, book: str, model: str, style: str, game: str | None) -> li
         slips = find(pool)
     likely = slips.empty and not many_legs and not pool.empty
     if likely:
-        slips = find(pool, likely=True)
+        eligible = pool["quality"].map(lambda q: q["eligible"] and not q.get("injury")).astype(bool)
+        slips = find(pool.loc[eligible], likely=True)
     result = []
     now = dt.datetime.now(dt.timezone.utc)
     preview = preview_events(chosen["book"])
