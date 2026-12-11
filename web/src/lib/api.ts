@@ -294,7 +294,15 @@ export type SpreadTrialData = {
   }[]
 }
 
+export type ScorecardRow = {
+  book: string; stat: string; model: string; model_name: string; lines: number; nights: number
+  brier_model: number; brier_market: number; log_loss_gap: number; beats_market: boolean
+  picks: number; roi_pct: number | null; roi_low_pct: number | null; roi_high_pct: number | null; clv_pct: number | null
+}
+export type Scorecard = { rows: ScorecardRow[]; through: string | null; nights: number; beat: number }
+
 export type RecordData = {
+  scorecard?: Scorecard
   miss_report?: MissReportRow[]
   spread_trial?: SpreadTrialData
   suggestions?: { offered: SuggestionFacts; experiment: SuggestionFacts; long_shot?: SuggestionFacts;

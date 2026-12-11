@@ -6,6 +6,7 @@ import { american } from '../lib/ladder'
 import { MissReport } from '../components/MissReport'
 import { SignalRecord } from '../components/SignalRecord'
 import { SpreadTrial } from '../components/SpreadTrial'
+import { Scorecard } from '../components/Scorecard'
 import { Review } from './Review'
 import { Empty, Pills, Section, StatStrip } from '../components/ui'
 
@@ -38,6 +39,7 @@ export function Record() {
       {data.chain.started && (!data.chain.intact || !data.chain.clean) && <p role="alert" className="mt-3 font-bold text-bad">The record does not match its log. Do not trust these results.</p>}
       {integrity.after_tip > 0 && <p role="alert" className="mt-3 text-sm text-warn">{integrity.after_tip} picks were recorded after tip-off. Review the audit trail before interpreting these results.</p>}
       {data.models.length === 0 && <p className="mt-4 text-sm text-muted">No FanDuel lines recorded. Other sources are shown separately below.</p>}
+      {data.scorecard && <Scorecard card={data.scorecard} />}
       <div className="mt-8"><Review embedded /></div>
       <SignalRecord />
       <Models models={data.models} />

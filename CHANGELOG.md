@@ -4,6 +4,26 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Model scorecard on the Record tab
+
+- A "Model scorecard" section at the top of Record scores every model, price source and stat
+  with 150+ settled lines (`tracking/model_scorecard.py`): its chance on every settled line
+  against the market's own no-vig chance (Brier score; "beats it" means lower log loss), its
+  picks' return at one unit with a 95% range from resampling whole nights, and its picks' price
+  against the fair close. Worked out again only when the ledger changes, after the nightly
+  settle. Through 2026-12-08 (34 nights): none of the 18 pairs beats the market; Shot profile
+  (context-v2) comes closest, and picks average about -5% against the fair close.
+- Validation: `pytest` 1644 passed (clean copy without `data/`, 96% coverage), `vitest` 129
+  passed, ruff, bandit and web lint clean.
+
+### Clearer parlay suggestions
+
+- The suggested slip leads with estimated chance, break-even and estimated return, with the
+  pricing method and paper record in an expandable section. The board shows how many games are
+  still open and gives failed suggestion requests a retry action.
+- Replacing an existing slip requires confirmation. Suggestions disappear at scheduled tip-off,
+  and the likeliest fallback drops players newly listed on the injury report when that report updates.
+
 ### Every game's FanDuel points in the record, and CI passing again
 
 - **Games past The Odds API's nightly budget** (8 games) now get FanDuel points from PropLine at

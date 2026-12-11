@@ -10,7 +10,7 @@ import pandas as pd
 from ..data import safe_write
 from ..tracking import gap_log, ledger_commit, miss_report, nba_alt, nba_paper, nba_record, pick_chain
 from . import service
-from ..tracking import spread_trial, suggested_record
+from ..tracking import model_scorecard, spread_trial, suggested_record
 
 CHAIN_SECONDS = 600     # also re-checked whenever the ledger, its chain or the digests change
 
@@ -144,6 +144,17 @@ def _log(locked: pd.DataFrame) -> list[dict]:
             for r in recent.to_dict("records")]
 
 
+def scorecard() -> dict:
+    """Every model against the market's own chance; worked out again only when the ledger
+    changes (the nightly settle), since it reads every settled line."""
+    def build() -> dict:
+        card = model_scorecard.scorecard(service.load_ledger())
+        for row in card["rows"]:
+            row["model_name"] = service.model_short(row["model"])
+        return card
+    return service.by_file("scorecard", (nba_paper.LEDGER_PATH,), build)
+
+
 def record() -> dict:
     def build() -> dict:
         everything = service.load_ledger()
@@ -167,6 +178,7 @@ def record() -> dict:
             "miss_report": [{**row, "model_name": service.model_short(row["model"])}
                             for row in miss_report.record_breakdown(everything)],
             "models": _models(ledger),
+            "scorecard": scorecard(),
             "alt": {"picks": alt["picks"], "settled": alt["settled"], "record": alt["record"]},
             "running": _running(locked), "days": _days(locked), "log": _log(locked),
             "built_at": dt.datetime.now(dt.timezone.utc).isoformat(),
