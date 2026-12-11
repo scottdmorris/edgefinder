@@ -4,6 +4,19 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Every game's FanDuel points in the record, and CI passing again
+
+- **Games past The Odds API's nightly budget** (8 games) now get FanDuel points from PropLine at
+  their early snapshot, priced by every points model like the others (rebounds, assists, threes
+  and X+ rungs already came from PropLine). One PropLine request covers the slate. Each such game
+  is logged to `data/nba_propline_points_events.csv` so the points record can be split by
+  source. Settling closes those rows from PropLine's late FanDuel line when The Odds API never
+  priced the game late. On Dec 10, 4 of 12 games had no FanDuel points in the record.
+- **CI.** Since Dec 8 three tests failed on GitHub (and sent "run failed" emails) because the
+  slip cache read the day, book and model from `data/`, which CI doesn't have. Slips now take
+  them from the board data. Checked in a clean copy without `data/`: ruff, bandit, pytest 1639
+  passed with 95.9% coverage, web lint.
+
 ### The trial lock covers the rules, not whole files
 
 - Trials now lock a fingerprint of what their slips depend on (`suggested_record`:

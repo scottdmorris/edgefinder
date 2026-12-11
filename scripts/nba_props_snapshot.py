@@ -458,7 +458,35 @@ def refresh_propline_prices(events: list[dict], due: list[nba_snapshot_plan.Snap
         log.exception("PropLine price refresh failed; the snapshot is unaffected")
 
 
-def archive_propline(due: list[nba_snapshot_plan.SnapshotTask], models: Models) -> None:
+def record_propline_points(games: list[dict], events: list[dict], models: Models,
+                           path: Path | None = None, source_path: Path | None = None) -> int:
+    """FanDuel points for games past The Odds API's nightly budget, from PropLine's slate, priced
+    by every points model at the same early snapshot as the others. Each game is logged to
+    propline.POINTS_SOURCE_PATH so the points record can be split by source. Returns new rows."""
+    recorded_at = dt.datetime.now(dt.timezone.utc).isoformat()
+    source_path = source_path or propline.POINTS_SOURCE_PATH
+    added = 0
+    for event in events:
+        game = propline.match_game(event, games)
+        if game is None or game.get("live"):
+            continue
+        lines = propline.fanduel_points_lines(game)
+        if not lines:
+            continue
+        new = sum(nba_recording.record_event(event, lines, models.get(), recorded_at=recorded_at,
+                                             game_date=nba_snapshot_plan.tip_date(event), path=path).values())
+        added += new
+        is_new = not source_path.exists()
+        source_path.parent.mkdir(parents=True, exist_ok=True)
+        with source_path.open("a", encoding="utf-8", newline="") as handle:
+            if is_new:
+                handle.write("event_id,game_date,recorded_at,lines,rows\n")
+            handle.write(f"{event['event_id']},{nba_snapshot_plan.tip_date(event)},{recorded_at},{len(lines)},{new}\n")
+    return added
+
+
+def archive_propline(due: list[nba_snapshot_plan.SnapshotTask], models: Models,
+                     points_from_propline: frozenset[str] = frozenset()) -> None:
     """Save PropLine's FanDuel and DraftKings lines (all four stats) for the games due this
     run, and price FanDuel's rebounds, assists and threes for the early ones. One request;
     skipped without a key, and nothing it raises may fail the run."""
@@ -491,6 +519,13 @@ def archive_propline(due: list[nba_snapshot_plan.SnapshotTask], models: Models) 
     early = [task.event for task in due if task.phase == "early"]
     if not early:
         return
+    past_budget = [event for event in early if str(event["event_id"]) in points_from_propline]
+    if past_budget:
+        try:
+            log.info("FanDuel points from PropLine (past the Odds API budget): %d new rows",
+                     record_propline_points(games, past_budget, models))
+        except Exception:
+            log.exception("Pricing PropLine points failed; the FanDuel snapshot is unaffected")
     try:
         log.info("FanDuel rebounds/assists/threes ledger: %d new rows",
                  record_propline(games, early, models))
@@ -660,7 +695,8 @@ def main() -> None:
                  task.phase, task.event["away"], task.event["home"], len(lines), recorded)
         archived += 1
     log.info("Odds API requests remaining: %s", nba_props.requests_remaining())
-    archive_propline(tasks + kalshi_only, models)
+    archive_propline(tasks + kalshi_only, models, points_from_propline=frozenset(
+        str(task.event["event_id"]) for task in kalshi_only if task.phase == "early"))
     early_events = [task.event for task in tasks if task.phase == "early"]
     kalshi_early = [task.event for task in kalshi_only if task.phase == "early"]
     if early_events or kalshi_early:

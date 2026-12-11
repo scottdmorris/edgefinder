@@ -11,6 +11,7 @@ def no_real_propline(tmp_path, monkeypatch):
     monkeypatch.delenv("PROPLINE_API_KEY", raising=False)
     monkeypatch.setattr(propline, "KEY_PATH", tmp_path / "propline_key.txt")
     monkeypatch.setattr(propline, "LINES_PATH", tmp_path / "nba_propline_lines.csv")
+    monkeypatch.setattr(propline, "POINTS_SOURCE_PATH", tmp_path / "nba_propline_points_events.csv")
     from edgefinder.data import price_refresh
     monkeypatch.setattr(price_refresh, "MILESTONES_PATH", tmp_path / "nba_propline_milestones.csv")
     from edgefinder.tracking import nba_paper

@@ -13,6 +13,7 @@ data/nba_paper_log.csv
 data/nba_paper_log.csv.pending/
 data/nba_alt_log.csv
 data/nba_preview_log.csv
+data/nba_propline_points_events.csv
 data/nba_alt_preview.csv
 data/nba_alt_stats_preview.csv
 data/kalshi_snapshots.csv

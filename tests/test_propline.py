@@ -327,4 +327,52 @@ def test_fanduel_rebounds_are_graded_and_closed_from_proplines_late_line():
     assert (reb["status"], reb["result"]) == ("settled", "win")
     assert reb["closing_over_odds"] == -130 and reb["clv_pct"] > 0
     assert reb["clv_novig_pct"] is not None and not pd.isna(reb["clv_novig_pct"])
-    assert pd.isna(pts["closing_over_odds"]) and pd.isna(pts["clv_novig_pct"])  # points stay with The Odds API
+    # The Odds API never priced this game late (past its budget): points close from PropLine too
+    assert pts["closing_over_odds"] == -130 and pts["closing_line"] == 19.5
+
+
+
+def test_points_close_from_the_odds_api_when_it_priced_the_game_late():
+    games = pd.DataFrame({"player_id": [7], "game_date": pd.to_datetime(["2026-11-23"]), "pts": [20.0]})
+    odds_api = pd.DataFrame([{"fetched_at": "2026-11-23T23:20:00Z", "phase": "late", "event_id": "oa1",
+                              "player": "Edey", "line": 19.5, "over_odds": -150, "under_odds": 120}])
+    ledger = pd.DataFrame([ledger_row("points", line=19.5)], columns=nba_paper.COLUMNS)
+    pl = pd.DataFrame([late_line("fanduel", stat="points", line=19.5, over=-130)], columns=propline.COLUMNS)
+    out = nba_paper.settle(ledger, games, odds_api, pd.Timestamp("2026-11-25").date(), propline_snapshots=pl)
+    assert out.iloc[0]["closing_over_odds"] == -150                   # The Odds API's, not PropLine's
+
+
+class PointsModels(FakeModels):
+    def get(self):
+        from edgefinder.tracking import nba_recording
+        return [nba_recording.RegisteredModel(
+            "context-v2", 1.0, lambda event, names: {n: {"player_id": 7, "mean": 25.0} for n in names})]
+
+
+def test_points_past_the_odds_api_budget_are_priced_from_propline_and_logged(tmp_path):
+    script = load_snapshot_script()
+    ledger, source = tmp_path / "ledger.csv", tmp_path / "source.csv"
+    assert script.record_propline_points([FUTURE_GAME], [FUTURE], PointsModels(), path=ledger, source_path=source) == 1
+    row = nba_paper.load_ledger(ledger).iloc[0]
+    assert (row["book"], row["stat"], row["player"], row["line"], row["model_version"]) == (
+        "fanduel", "points", "Miller", 21.5, "context-v2")
+    logged = pd.read_csv(source)
+    assert logged["event_id"].tolist() == ["oa1"] and logged["rows"].tolist() == [1]
+    assert script.record_propline_points([FUTURE_GAME | {"live": True}], [FUTURE], PointsModels(),
+                                         path=ledger, source_path=source) == 0
+
+
+def test_only_early_games_past_the_budget_get_points_from_propline(monkeypatch):
+    script = load_snapshot_script()
+    monkeypatch.setenv("PROPLINE_API_KEY", "k")
+    monkeypatch.setattr(propline, "fetch_slate", lambda: ([FUTURE_GAME], 900))
+    monkeypatch.setattr(script, "record_propline", lambda *a, **k: 0)
+    monkeypatch.setattr(script, "record_propline_milestones", lambda *a, **k: 0)
+    priced = []
+    monkeypatch.setattr(script, "record_propline_points", lambda games, events, models: priced.append(events) or 1)
+    task = lambda phase: type("Task", (), {"event": FUTURE, "phase": phase})()  # noqa: E731
+    script.archive_propline([task("early")], FakeModels())                            # within budget
+    script.archive_propline([task("late")], FakeModels(), points_from_propline=frozenset({"oa1"}))
+    assert priced == []
+    script.archive_propline([task("early")], FakeModels(), points_from_propline=frozenset({"oa1"}))
+    assert priced == [[FUTURE]]

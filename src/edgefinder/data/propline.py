@@ -33,6 +33,9 @@ import requests
 DATA = Path(__file__).resolve().parents[3] / "data"
 KEY_PATH = DATA / "propline_key.txt"
 LINES_PATH = DATA / "nba_propline_lines.csv"
+# games whose FanDuel points rows came from PropLine, not The Odds API (past its 8-game budget),
+# so the points record can always be split by source
+POINTS_SOURCE_PATH = DATA / "nba_propline_points_events.csv"
 BASE = "https://api.prop-line.com/v1"
 SPORT_KEY = "basketball_nba"
 FANDUEL = "fanduel"

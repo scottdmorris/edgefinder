@@ -678,7 +678,9 @@ def ideas(date: str | None, book: str | None, model: str | None, style: str,
     worked out behind the scenes, so a phone never waits on the minute-old prices rebuilding."""
     if style not in nba_parlay.STYLES:
         raise NotFound(f"unknown style {style}")
-    date, book, model, _ = _choose(date, book, model)
+    # the board data says which day, book and model these are (cached, so this is quick)
+    _, chosen = candidates(date, book, model)
+    date, book, model = chosen["date"], chosen["book"], chosen["model"]
     return cached(("ideas_view", date, book, model, style, game),
                   lambda: _ideas(date, book, model, style, game), stale_ok=True)
 

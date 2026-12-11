@@ -297,7 +297,8 @@ def settle(
     `kalshi_snapshots` are the saved late Kalshi prices that close Kalshi rows;
     `book_snapshots` the other sportsbooks' late lines, averaged with FanDuel's into the
     fair close that `clv_novig_pct` is measured against; `propline_snapshots` PropLine's
-    lines, which close FanDuel's other stats (never points, which The Odds API closes)."""
+    lines, which close FanDuel's other stats, and points for games The Odds API never priced
+    late (past its nightly budget)."""
     out = ledger.astype({c: object for c in _TEXT_COLUMNS}).copy()
     values = _stat_values(out, games)
     complete = settlement.completed_games(games)
@@ -315,6 +316,7 @@ def settle(
             out.loc[index, "pnl_units"] = 0.0
 
     _attach_closing(out, snapshots)
+    _attach_propline_points_closing(out, propline_snapshots, snapshots)
     _attach_kalshi_closing(out, kalshi_snapshots)
     other_stats = _other_stats_by_book(propline_snapshots)
     _attach_other_stat_closing(out, other_stats.get(DEFAULT_BOOK))
@@ -404,6 +406,32 @@ def _attach_closing(out: pd.DataFrame, snapshots: pd.DataFrame) -> None:
     # the late snapshots are FanDuel points lines, so they only close those rows
     closable = (out["status"] != "pending") & (out["stat"] == DEFAULT_STAT) \
         & (out["book"] == DEFAULT_BOOK)
+    for index in out.index[closable]:
+        row = out.loc[index]
+        key = (row["event_id"], row["player"])
+        if key in closes.index:
+            snap = closes.loc[key]
+            _apply_closing(out, index, row, snap["line"], snap["over_odds"], snap["under_odds"])
+
+
+def _attach_propline_points_closing(out: pd.DataFrame, propline: pd.DataFrame | None,
+                                    odds_api: pd.DataFrame) -> None:
+    """Close FanDuel points rows of games The Odds API never priced late (those past its
+    nightly budget, priced from PropLine) from PropLine's last late FanDuel points line."""
+    if propline is None or propline.empty:
+        return
+    covered = set(odds_api.loc[odds_api["phase"] == "late", "event_id"].astype(str)) if not odds_api.empty else set()
+    lines = propline[(propline["book"] == DEFAULT_BOOK) & (propline["stat"] == DEFAULT_STAT)
+                     & ~propline["event_id"].astype(str).isin(covered)]
+    if lines.empty:
+        return
+    late = closing.before_tip(lines, out)
+    late = late[late["phase"] == "late"].sort_values("fetched_at")
+    if late.empty:
+        return
+    closes = late.groupby(["event_id", "player"]).tail(1).set_index(["event_id", "player"])
+    closable = (out["status"] != "pending") & (out["stat"] == DEFAULT_STAT) & (out["book"] == DEFAULT_BOOK) \
+        & ~out["event_id"].astype(str).isin(covered)
     for index in out.index[closable]:
         row = out.loc[index]
         key = (row["event_id"], row["player"])
