@@ -30,7 +30,7 @@ at a flat 1 unit):
 | Simple (`ewma-v1`) | 589 | 305-284 | -13.16 | 45% of 467 |
 | Smarter (`minutes-v1`) | 392 | 206-186 | -1.86 | 49% of 301 |
 
-35 game days graded (2026-11-04 to 2026-12-10), as of 2026-12-11.
+35 game days graded (2026-11-04 to 2026-12-10), as of 2026-12-12.
 <!-- record:end -->
 
 That is still
