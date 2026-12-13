@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -52,7 +52,12 @@ beforeEach(() => {
   mocks.live.mockClear()
   mocks.poll.mockClear()
 })
-afterEach(() => { cleanup(); vi.restoreAllMocks() })
+afterEach(() => {
+  cleanup()
+  localStorage.removeItem('bk:theme')
+  delete document.documentElement.dataset.theme
+  vi.restoreAllMocks()
+})
 
 it('loads only the initial screen on demand and keeps header and navigation visible', async () => {
   render(<App />)
@@ -79,6 +84,20 @@ it('has three tabs, and old Last night and Picks links open Record and Parlay', 
   expect(screen.getByRole('link', { name: 'Record' }).getAttribute('aria-current')).toBe('page')
   navigate('#/picks')
   expect(document.title).toBe('Parlay · Ball Knowledge')
+})
+
+it('remembers the selected theme and can focus main without changing the route', () => {
+  const view = render(<App />)
+  const theme = screen.getByRole('combobox', { name: 'Color theme' })
+  expect(document.documentElement.dataset.theme).toBe('system')
+  fireEvent.change(theme, { target: { value: 'light' } })
+  expect(document.documentElement.dataset.theme).toBe('light')
+  view.unmount()
+  render(<App />)
+  expect((screen.getByRole('combobox', { name: 'Color theme' }) as HTMLSelectElement).value).toBe('light')
+  fireEvent.click(screen.getByRole('link', { name: 'Skip to main content' }))
+  expect(document.activeElement).toBe(screen.getByRole('main'))
+  expect(window.location.hash).toBe('#/parlay')
 })
 
 it('navigates between screens and updates title, active link and live polling', async () => {

@@ -2,12 +2,15 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, type Leg, type Market, type SlipPrice } from '../lib/api'
 import { american, money } from '../lib/ladder'
+import type { SavedEstimate } from '../lib/slip'
 import { InjuryBadge, Photo, RecentRecord } from './ui'
+import { SlipHandoff } from './SlipHandoff'
 
 // The slip. On a wide screen it sits beside the props and stays in view; on a phone it is a bar
 // along the bottom that opens into a sheet. Its numbers come from the API (the same maths as the
 // Python builder, correlations included).
-export function SlipPanel({ market, legs, legsById, onRemove, onClear, onPriced, revision = 0 }: {
+export function SlipPanel({ market, legs, legsById, onRemove, onClear, onPriced, revision = 0,
+  closed = false, historical }: {
   market: Market
   legs: number[]
   legsById: Map<number, Leg>
@@ -15,6 +18,8 @@ export function SlipPanel({ market, legs, legsById, onRemove, onClear, onPriced,
   onClear: () => void
   onPriced?: (price: SlipPrice, ids: number[]) => void
   revision?: number
+  closed?: boolean
+  historical?: SavedEstimate
 }) {
   const [stake, setStake] = useState(10)
   const [quoted, setQuoted] = useState('')   // the book's own total return for this slip, typed in
@@ -53,18 +58,18 @@ export function SlipPanel({ market, legs, legsById, onRemove, onClear, onPriced,
   }, [sheet])
 
   useEffect(() => {
-    if (!legs.length) return
+    if (!legs.length || closed) return
     let live = true
     const timer = setTimeout(() => {
       api.slip(market, legs, stake).then((p) => { if (live) { setPrice({ key: quoteKey, value: p }); setError(null); onPriced?.(p, legs) } })
         .catch((e: Error) => live && setError({ key: quoteKey, message: e.message }))
     }, 150)
     return () => { live = false; clearTimeout(timer) }
-  }, [quoteKey, onPriced]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [quoteKey, onPriced, closed]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // an empty slip shows nothing priced, whatever the last answer was
-  const price = legs.length && priced?.key === quoteKey ? priced.value : null
-  const error = legs.length && failed?.key === quoteKey ? failed.message : null
+  const price = closed ? historical?.price ?? null : legs.length && priced?.key === quoteKey ? priced.value : null
+  const error = !closed && legs.length && failed?.key === quoteKey ? failed.message : null
 
   // the leg least likely to hit: the first one to swap for a steadier leg
   const weakestId = legs.reduce<number | null>((low, id) => {
@@ -96,7 +101,7 @@ export function SlipPanel({ market, legs, legsById, onRemove, onClear, onPriced,
               const leg = legsById.get(id)!
               const weakest = legs.length >= 3 && id === weakestId
               return (
-                <div key={id} className="flex items-center gap-2 py-3">
+                <div key={id} className="flex items-center gap-2 py-1.5">
                   <Photo src={leg.photo} size={30} />
                   <div className="min-w-0 flex-1">
                     <div className="break-words text-sm font-bold">{leg.player}<InjuryBadge status={leg.quality?.injury} /></div>
@@ -109,21 +114,26 @@ export function SlipPanel({ market, legs, legsById, onRemove, onClear, onPriced,
                   </div>
                   <span className="shrink-0 text-sm font-bold">{american(leg.odds)}</span>
                   <button type="button" aria-label={`Remove ${leg.player}`} onClick={() => onRemove(id)}
-                    className="grid size-9 shrink-0 place-items-center rounded-full text-muted hover:bg-raised-2 hover:text-text">✕</button>
+                    className="grid size-11 shrink-0 place-items-center rounded-full text-muted hover:bg-raised-2 hover:text-text">✕</button>
                 </div>
               )
             })}
           </div>
 
-          <label className="mt-4 block text-xs font-semibold uppercase tracking-wider text-muted" htmlFor={`${fieldId}-${surface}-stake`}>Stake</label>
+          {!closed && <SlipHandoff key={`${market.date}|${market.book}|${market.model}|${legs.join(',')}`}
+            market={market} legs={legs.map(id => legsById.get(id)!)} />}
+          {closed ? <p role="status" className="mt-3 text-sm text-muted">
+            {historical ? `Pregame estimate saved ${new Date(historical.recordedAt).toLocaleString()}. A game on this slip has started.`
+              : 'A game on this slip has started. No pregame estimate was saved.'}
+          </p> : <><label className="mt-4 block text-xs font-semibold uppercase tracking-wider text-muted" htmlFor={`${fieldId}-${surface}-stake`}>Stake</label>
           <div className="mt-1.5 flex items-center rounded-full border border-line bg-raised px-4">
             <span className="text-muted">$</span>
             <input id={`${fieldId}-${surface}-stake`} type="number" inputMode="decimal" min={0} step={1} value={stake}
               onChange={(e) => setStake(Math.max(0, Number(e.target.value) || 0))}
               className="min-h-11 w-full bg-transparent px-2 font-bold outline-none" />
-          </div>
+          </div></>}
 
-          {!price && !error && <p role="status" className="mt-3 text-sm text-muted">Recalculating estimate…</p>}
+          {!closed && !price && !error && <p role="status" className="mt-3 text-sm text-muted">Recalculating estimate…</p>}
           {error && <div className="mt-3 rounded-xl border border-bad/50 px-3 py-2 text-sm text-bad">{error}</div>}
           {price && !error && (
             <div className="mt-4 border-t border-line py-4">
@@ -134,7 +144,7 @@ export function SlipPanel({ market, legs, legsById, onRemove, onClear, onPriced,
                 <Fact label="Total return" value={money(price.total_return)} />
               </div>
               <p className="mt-3 text-xs text-muted">Recorded-price estimate · Before fees</p>
-              {legs.length > 1 && <div className="mt-3 rounded-xl border border-line p-3">
+              {!closed && legs.length > 1 && <div className="mt-3 rounded-xl border border-line p-3">
                 <label htmlFor={`${fieldId}-${surface}-quote`} className="text-xs font-semibold">Check {bookName}’s quote: ${stake} pays</label>
                 <div className="mt-1.5 flex items-center rounded-full border border-line bg-raised px-4">
                   <span className="text-muted">$</span>
@@ -175,7 +185,8 @@ export function SlipPanel({ market, legs, legsById, onRemove, onClear, onPriced,
             style={{ display: legs.length === 0 && !sheet ? 'none' : undefined, bottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
             className="fixed inset-x-3 z-40 flex min-h-14 items-center justify-between rounded-full bg-button px-5 font-bold text-button-text shadow-2xl">
             <span>{legs.length} {legs.length === 1 ? 'bet' : 'bets'}</span>
-            <span>{!error && price?.to_win !== undefined ? `Est. profit ${money(price.to_win)}` : 'Open slip'}</span>
+            <span>{closed ? 'View pregame slip' : !error && price?.to_win !== undefined
+              ? `Est. profit ${money(price.to_win)}` : 'Open slip'}</span>
           </button>
         {sheet && createPortal(
           <dialog ref={dialogRef} aria-labelledby={`${fieldId}-mobile-title`}

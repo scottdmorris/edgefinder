@@ -15,6 +15,9 @@ export type PropHistory = Record<'last5' | 'last10' | 'last20' | 'season', LineC
 export type SuggestionFacts = { offered: number; graded: number; wins: number; losses: number;
   pending: number; void: number; units: number; hit_pct: number | null; roi_pct: number | null;
   brier: number | null; market_brier: number | null; calibration_n: number; game_days: number }
+export type LineupContext = {
+  teammate: string; with_avg: number; without_avg: number; with_games: number; without_games: number
+}
 export type Leg = {
   quality?: QuoteQuality | null
   comparisons?: BookComparison[]
@@ -41,6 +44,7 @@ export type Leg = {
   projection_model?: string
   /** the chosen model's own tracked pick: the bets its published record counts */
   pick?: boolean
+  starred?: boolean
   /** the model's own pick, kept when `pick` is turned into "starred" for display */
   model_pick?: boolean
   /** how the leg is suggested: model and price agree, price only, model only */
@@ -49,6 +53,10 @@ export type Leg = {
   price_edge?: number | null
   fair_pct?: number | null
   average: { season: number | null; last10: number | null } | null
+  minutes_last10?: number | null
+  lineup_context?: LineupContext
+  /** Actual results for up to ten games before this quote's game day, oldest first. */
+  trend?: number[]
   /** how often this exact bet won in the player's last games */
   recent?: { hits: number; games: number } | null
 }
@@ -91,9 +99,11 @@ export type Steady = {
  * and logo, and how many players have props. */
 export type BoardGame = {
   game: string; short: string; tip?: string | null
+  close_at?: string | null
   /** tipped off: its pregame prices can no longer be bet */
   started?: boolean
   away?: string; home?: string; away_logo?: string; home_logo?: string; players?: number
+  lineup_notes?: { team: string; name: string; status: string; detail: string }[]
   /** the latest moneyline, null until one is archived; display only, never in the record */
   moneyline?: Moneyline | null
 }
@@ -103,7 +113,7 @@ export type Moneyline = {
   book: string; away_odds: number; home_odds: number; away_pct: number; home_pct: number; as_of: string
 }
 
-export type Board = {
+export type BoardSlate = {
   date: string
   day_label: string
   days: { date: string; label: string }[]
@@ -112,13 +122,15 @@ export type Board = {
   model: string
   /** the recommended model first; `record` is its graded points record on this price source */
   models: { id: string; short: string; name: string; record?: string | null; settled?: number; recommended?: boolean }[]
-  summary: { games: number; props: number; gaps: number }
   games: BoardGame[]
-  legs: Leg[]
-  gaps: Gap[]
-  steady: Steady[]
   styles: string[]
   default_style: string
+}
+export type Board = BoardSlate & {
+  summary: { games: number; props: number; gaps?: number }
+  legs: Leg[]
+  gaps?: Gap[]
+  steady?: Steady[]
   /** each stat's settled X+ picks on FanDuel's rungs, by the model whose X+ legs are shown */
   x_plus_record?: Record<string, XPlusRecord>
   /** Model, Price and Both picks graded over the same days */
@@ -132,11 +144,14 @@ export type SignalRecord = {
 export type XPlusRecord = { model: string; wins: number; losses: number; units: number; roi_pct: number }
 
 export type Idea = { legs: number[]; chance_pct: number; pays: number; ev_pct: number;
+  no_modeled_edge?: boolean
   tracked_id?: string | null; break_even_pct?: number; price_basis?: string
+  offer_key?: string | null
   /** built from the starred legs only (the board's ★), not the whole slate */
   from_stars?: boolean
   /** "value": every leg beats its price; "likeliest": no leg did, so the likeliest slip at the style's bar */
   basis?: 'value' | 'likeliest' }
+export type OpeningIdeas = { market: Market; ideas: Idea[]; legs: Leg[] }
 
 export type SlipPrice = {
   legs: number
@@ -154,11 +169,20 @@ export type SlipPrice = {
 }
 
 export type Health = {
+  public_preview?: boolean
   snapshot: { level: string; text: string }
   settle: { level: string; text: string }
 }
 
 export type Market = { date?: string; book?: string; model?: string }
+export type HandoffBook = 'kalshi' | 'fanduel'
+export type SlipHandoffLinks = {
+  markets: Partial<Record<number, { ticker?: string; outcome?: 'Yes' | 'No'; url: string }>>
+  partial: boolean
+  slip_url?: string | null
+  combo_creation_available?: boolean
+}
+export type KalshiCombo = { ticker: string; legs: number; url: string }
 
 // ---- live -----------------------------------------------------------------------------------------
 
@@ -176,6 +200,7 @@ export type GameCard = {
   id: string
   state: 'upcoming' | 'live' | 'final'
   status: string
+  tip?: string | null
   received_at?: string
   detail_received_at?: string | null
   detail_available?: boolean
@@ -183,6 +208,20 @@ export type GameCard = {
   run?: string
   away: Side
   home: Side
+}
+
+export type MoneylinePoint = {
+  at: string; live: boolean; away_odds: number; home_odds: number; away_pct: number; home_pct: number
+}
+
+export type InPlayProp = {
+  player: string; player_id: string | number | null; stat: string; line: number
+  over_odds: number | null; under_odds: number | null
+}
+
+export type GameMarkets = {
+  checked_at: string | null
+  books: { book: string; points: MoneylinePoint[]; moneyline_open: boolean; props: InPlayProp[] }[]
 }
 
 export type Shot = {
@@ -545,14 +584,24 @@ export type Refreshed = { fetched_at: string; games: number; lines: number; rung
 
 export const api = {
   health: () => get<Health>('/api/health'),
-  board: (market: Market) => get<Board>('/api/board', market),
+  boardSlate: (market: Market) => get<BoardSlate>('/api/board/slate', market),
+  board: (market: Market) => get<Board>('/api/board', { ...market, include_extras: 'false' }),
   ideas: (market: Market, style: string, game?: string) =>
     get<Idea[]>('/api/ideas', { ...market, style, game }),
+  openingIdeas: (market: Market, style: string, game?: string) =>
+    get<OpeningIdeas>('/api/ideas/opening', { ...market, style, game }),
+  recordOffer: (market: Market, style: string, game: string | undefined, offer_key: string) =>
+    send<{ tracked_id: string | null }>('/api/ideas/offer', { ...market, style, game, offer_key }),
   refresh: (date?: string, book?: string) => send<Refreshed>('/api/refresh', { date, book }),
   slip: (market: Market, legs: number[], stake: number) =>
     send<SlipPrice>('/api/slip', { ...market, legs, stake }),
+  slipHandoff: (market: Market, legs: number[], destination: HandoffBook) =>
+    send<SlipHandoffLinks>(`/api/slip/handoff/${destination}`, { ...market, legs }),
+  createKalshiCombo: (market: Market, legs: number[]) =>
+    send<KalshiCombo>('/api/slip/kalshi-combo', { ...market, legs }),
   live: () => get<GameCard[]>('/api/live'),
   game: (id: string) => get<GameDetail>(`/api/live/${encodeURIComponent(id)}`),
+  gameMarkets: (id: string) => get<GameMarkets>(`/api/live/${encodeURIComponent(id)}/markets`),
   track: (market: Market, legs: number[]) => send<Tracked>('/api/live/track', { ...market, legs }),
   suggestedLive: () => get<SuggestedLive[]>('/api/live/suggested'),
   record: () => get<RecordData>('/api/record'),

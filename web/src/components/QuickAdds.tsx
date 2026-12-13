@@ -14,6 +14,7 @@ export type QuickAdd = {
   game: string
   /** one line on why it is here */
   why: string
+  evidence?: string
   /** the headline number for its kind: edge, gap, or games reached */
   figure: string
   /** the board leg it adds; null when this price source has no such leg */
@@ -55,6 +56,10 @@ export function QuickAdds({ items, selected, toggle }: { items: QuickAdd[]; sele
                 </div>
               </div>
               <div className="mt-1.5 flex-1 text-xs text-muted">{item.game} · {item.why}</div>
+              {item.evidence && <details className="mt-1 text-xs text-muted">
+                <summary className="min-h-6 cursor-pointer py-1 font-semibold">How we compared odds</summary>
+                <p className="pb-1">{item.evidence}</p>
+              </details>}
               {item.legId === null && item.missing && <div className="mt-2.5 text-xs text-warn">{item.missing}</div>}
               {item.legId !== null && (
                 <button type="button" aria-pressed={on} aria-label={`${on ? 'Remove' : 'Add'} ${item.player} ${item.bet}`} onClick={() => toggle(item.legId!)}

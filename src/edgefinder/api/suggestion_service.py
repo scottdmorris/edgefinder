@@ -241,7 +241,8 @@ def enrich(table: pd.DataFrame, chosen: dict, ledger: pd.DataFrame, alt: pd.Data
 
 
 def archive_idea(chosen: dict, style: str, game: str | None, table: pd.DataFrame,
-                 ids: list[int], probability: float, payout: float, now: dt.datetime) -> str | None:
+                 ids: list[int], probability: float, payout: float, now: dt.datetime,
+                 *, trial_only: bool = False) -> str | None:
     selected = table.loc[ids]
     if "tip" not in selected or selected.tip.isna().any():
         return None
@@ -264,7 +265,7 @@ def archive_idea(chosen: dict, style: str, game: str | None, table: pd.DataFrame
     if (steady and style == steady["style"] and not game and chosen["model"] == steady["model"]):
         trial = steady["id"]
     try:
-        return suggested_record.archive(payload, now, experiment=trial)
+        return suggested_record.archive(payload, now, experiment=trial, trial_only=trial_only)
     except (OSError, ValueError, sqlite3.Error):
         log.exception("Could not record offered slip")
         return None
@@ -280,7 +281,7 @@ def capture_nightly() -> None:
                                      ("steady-kalshi", "kalshi", "context-v2", "Steady stack"),
                                      ("steady-fanduel", "fanduel", "context-v2", "Steady stack")):
         try:                                   # one trial failing never stops the other
-            service.ideas(service.today().isoformat(), book, model, style)
+            service.capture_ideas(service.today().isoformat(), book, model, style)
         except (service.NotFound, ValueError):
             log.info("No qualifying %s trial slip available at this snapshot", name)
         except Exception:

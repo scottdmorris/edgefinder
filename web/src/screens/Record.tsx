@@ -1,7 +1,6 @@
-// Our record: last night first, then whether the ★ picks win (model, price, both), each model's
-// record and every pick as locked. Trials, audit trail and breakdowns sit under Details.
+// Paper slip results and model performance, including the pick log and recording audit.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { api, type ModelRecord, type RecordData } from '../lib/api'
+import { api, type ModelRecord, type RecordData, type SuggestionFacts } from '../lib/api'
 import { american } from '../lib/ladder'
 import { MissReport } from '../components/MissReport'
 import { SignalRecord } from '../components/SignalRecord'
@@ -13,6 +12,11 @@ import { Empty, Pills, Section, StatStrip } from '../components/ui'
 const SERIES = ['#eff3f4', '#8b98a5', '#f5b83d', '#00ba7c', '#1d9bf0']
 const STAT_NAMES: Record<string, string> = { points: 'Points', rebounds: 'Rebounds', assists: 'Assists', threes: '3-pointers' }
 const LOG_PAGE = 40
+const RECORD_TABS = [{ id: 'paper', label: 'Paper slips' }, { id: 'models', label: 'Model record' }]
+const PAPER_VIEWS = [{ id: 'suggested', label: 'Suggested slips' }, { id: 'trials', label: 'Trial results' },
+  { id: 'review', label: 'Last night' }]
+const MODEL_VIEWS = [{ id: 'summary', label: 'Summary' }, { id: 'stats', label: 'By stat' },
+  { id: 'log', label: 'Pick log' }, { id: 'audit', label: 'Audit trail' }]
 
 const units = (u: number | null | undefined) => (u == null ? '–' : `${u > 0 ? '+' : ''}${u.toFixed(2)}`)
 const tone = (u: number | null | undefined) => (u == null || u === 0 ? '' : u > 0 ? 'text-good' : 'text-bad')
@@ -22,6 +26,12 @@ const when = (iso: string | null | undefined) =>
 export function Record() {
   const [data, setData] = useState<RecordData | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [tab, setTab] = useState(() => {
+    const query = window.location.hash.split('?')[1]
+    return new URLSearchParams(query).get('view') === 'models' ? 'models' : 'paper'
+  })
+  const [paper, setPaper] = useState(() => window.location.hash.split('?')[0] === '#/review' ? 'review' : 'suggested')
+  const [modelView, setModelView] = useState('summary')
   useEffect(() => { api.record().then(setData).catch((e: Error) => setError(e.message)) }, [])
 
   if (error) return <Empty title="Couldn't load the record" hint={error} />
@@ -38,45 +48,80 @@ export function Record() {
       {data.chain.pending_commit && <p role="status" className="mt-3 font-bold text-warn">A prepared ledger write is waiting for recovery. The next recording job will finish it.</p>}
       {data.chain.started && (!data.chain.intact || !data.chain.clean) && <p role="alert" className="mt-3 font-bold text-bad">The record does not match its log. Do not trust these results.</p>}
       {integrity.after_tip > 0 && <p role="alert" className="mt-3 text-sm text-warn">{integrity.after_tip} picks were recorded after tip-off. Review the audit trail before interpreting these results.</p>}
-      {data.models.length === 0 && <p className="mt-4 text-sm text-muted">No FanDuel lines recorded. Other sources are shown separately below.</p>}
-      {data.scorecard && <Scorecard card={data.scorecard} />}
-      <div className="mt-8"><Review embedded /></div>
-      <SignalRecord />
-      <Models models={data.models} />
-      <Profit running={data.running} models={data.models} />
-      <Log log={data.log} models={data.models} />
-      <details className="mt-8 rounded-2xl border border-line p-4">
-        <summary className="min-h-9 cursor-pointer font-bold">Details: trials, audit trail and breakdowns</summary>
-      <p className="mt-2 text-xs text-muted">{data.days.length ? `Game days: ${data.days.map((day) => day.day).sort()[0]} through ${data.days.map((day) => day.day).sort().at(-1)}.` : 'No game-day history yet.'} Paper results at recorded prices, before trading fees. Each model is scored separately; picks can overlap.</p>
-      {data.suggestions && <Section title="Suggested slips and the trials" aside="prospective paper record">
-        {[['Suggestions offered', data.suggestions.offered], ['Frozen higher-hit trial', data.suggestions.experiment],
-          ...(data.suggestions.long_shot ? [[`Long shot trial · ${data.suggestions.long_shot_protocol?.id ?? 'Kalshi'}`, data.suggestions.long_shot]] : []),
-          ...(data.suggestions.long_shot_previous ? [[`Long shot trial · ${data.suggestions.long_shot_previous_protocol?.id ?? 'previous'} (closed to new offers)`, data.suggestions.long_shot_previous]] : [])].map(([label, item]) => {
-          const facts = item as NonNullable<RecordData['suggestions']>['offered']
-          return <div key={String(label)} className="mt-2 rounded-2xl border border-line p-4">
-            <h3 className="font-bold">{String(label)}</h3>
+      <div className="mt-4">
+        <Pills label="Record sections" value={tab} onChange={setTab} options={RECORD_TABS} hideLabel compact />
+        {tab === 'paper' ? <Pills label="Paper slips submenu" value={paper} onChange={setPaper} options={PAPER_VIEWS} hideLabel underline />
+          : <Pills label="Model record submenu" value={modelView} onChange={setModelView} options={MODEL_VIEWS} hideLabel underline />}
+      </div>
+      {tab === 'paper' && <>
+        {paper === 'review' ? <>
+          {data.scorecard && <Scorecard card={data.scorecard} />}
+          <div className="mt-4"><Review embedded /></div>
+        </> : data.suggestions ? <PaperRecord suggestions={data.suggestions} trials={paper === 'trials'} />
+          : <p className="mt-4 text-sm text-muted">No suggested slip results recorded yet.</p>}
+        {paper === 'trials' && data.spread_trial && <SpreadTrial trial={data.spread_trial} />}
+      </>}
+      {tab === 'models' && <>
+        {modelView === 'summary' && <>
+          {data.models.length === 0 && <p className="mt-4 text-sm text-muted">No FanDuel lines recorded. Check By stat for other sources.</p>}
+          <SignalRecord />
+          <Models models={data.models} />
+          <Profit running={data.running} models={data.models} />
+        </>}
+        {modelView === 'stats' && <>
+          {!data.by_book.length && <p className="mt-4 text-sm text-muted">No results by stat yet.</p>}
+          <ByBook data={data} />
+          <Clv data={data} />
+          {data.miss_report && <MissReport rows={data.miss_report} />}
+        </>}
+        {modelView === 'log' && <><Log log={data.log} models={data.models} /><Days days={data.days} models={data.models} /></>}
+        {modelView === 'audit' && <AuditRecord data={data} />}
+      </>}
+    </div>
+  )
+}
+
+function PaperRecord({ suggestions, trials }: { suggestions: NonNullable<RecordData['suggestions']>; trials: boolean }) {
+  const reports: [string, SuggestionFacts][] = trials ? [['Frozen higher-hit trial', suggestions.experiment]]
+    : [['Suggestions offered', suggestions.offered]]
+  if (trials && suggestions.long_shot) {
+    reports.push([`Long shot trial · ${suggestions.long_shot_protocol?.id ?? 'Kalshi'}`, suggestions.long_shot])
+  }
+  if (trials && suggestions.long_shot_previous) {
+    reports.push([`Long shot trial · ${suggestions.long_shot_previous_protocol?.id ?? 'previous'} (closed to new offers)`,
+      suggestions.long_shot_previous])
+  }
+  return <Section title={trials ? 'Trial results' : 'Suggested slips'} aside="prospective paper record">
+        {reports.map(([label, facts]) => (
+          <div key={label} className="mt-2 rounded-2xl border border-line p-4">
+            <h3 className="font-bold">{label}</h3>
             <p>{facts.wins}–{facts.losses} · {facts.graded} graded · {facts.pending} pending · {facts.void} void</p>
             <p>Hit rate {facts.hit_pct == null ? '—' : `${facts.hit_pct}%`} · return {facts.roi_pct == null ? '—' : `${facts.roi_pct}%`} · {facts.units.toFixed(2)} units</p>
           </div>
-        })}
-        {data.suggestions.steady && data.suggestions.steady.some((s) => s.offered > 0) && <div className="mt-2 rounded-2xl border border-line p-4">
+        ))}
+        {trials && suggestions.steady && suggestions.steady.some((s) => s.offered > 0) && <div className="mt-2 rounded-2xl border border-line p-4">
           <h3 className="font-bold">Steady stack trials</h3>
           <div className="mt-1 overflow-x-auto"><table className="w-full text-sm tabular-nums">
             <thead><tr className="text-left text-xs text-muted"><th className="py-1 pr-3">Book</th><th className="pr-3">Legs</th><th className="pr-3">Won–lost</th><th className="pr-3">Pending</th><th className="pr-3">Hit rate</th><th>Return</th></tr></thead>
-            <tbody>{data.suggestions.steady.filter((s) => s.offered > 0).map((s) => (
+            <tbody>{suggestions.steady.filter((s) => s.offered > 0).map((s) => (
               <tr key={s.id} className="border-t border-line"><td className="py-1 pr-3 capitalize">{s.book === 'fanduel' ? 'FanDuel' : 'Kalshi'}</td><td className="pr-3">{s.legs}</td>
                 <td className="pr-3">{s.wins}–{s.losses}</td><td className="pr-3">{s.pending}</td>
                 <td className="pr-3">{s.hit_pct == null ? '—' : `${s.hit_pct}%`}</td><td>{s.roi_pct == null ? '—' : `${s.roi_pct}%`}</td></tr>))}</tbody>
           </table></div>
           <p className="mt-1 text-xs text-muted">The first 3, 5, 8 and 10-leg Steady stack each day, before tip-off. Last season these came out about even up to 10 legs on Kalshi; this records whether that holds live.</p>
         </div>}
-        <p className="mt-2 text-xs text-muted">Offers are unique suggestions returned by the app, not clicks or real wagers. Suggestions can share legs. Trial {data.suggestions.protocol.id}: first qualifying two-leg FanDuel slip each day, Context v2, different games. Review after {data.suggestions.protocol.review_after_slips} graded slips across at least {data.suggestions.protocol.review_after_game_days} game days. No profitability claim before that review. Payouts are simulated, before fees.
-          {data.suggestions.long_shot && ' Long shot trial: the first qualifying 8–10-leg Kalshi slip each day, Context v2, at most two players a game. On last season’s markets slips like this lost money at real prices, so this records whether that holds, not an edge.'}</p>
-      </Section>}
-      {data.spread_trial && <SpreadTrial trial={data.spread_trial} />}
-      {data.miss_report && <MissReport rows={data.miss_report} />}
-      <ByBook data={data} />
-      <Section title="Recording integrity and audit trail">
+        {trials ? <p className="mt-2 text-xs text-muted">Trial {suggestions.protocol.id}: first qualifying two-leg FanDuel slip each day, Context v2, different games. Review after {suggestions.protocol.review_after_slips} graded slips across at least {suggestions.protocol.review_after_game_days} game days.
+          {suggestions.long_shot && ' Long shot trial: first qualifying 8–10-leg Kalshi slip each day, Context v2, at most two players a game.'} Payouts are simulated, before fees.</p>
+          : <p className="mt-2 text-xs text-muted">Offers count unique suggestions the app showed. Suggestions can share legs. Payouts are simulated, before fees.</p>}
+      </Section>
+}
+
+function AuditRecord({ data }: { data: RecordData }) {
+  const { integrity } = data
+  const days = data.days.map(day => day.day).sort()
+  return <Section title="Recording integrity and audit trail">
+      <p className="mb-3 text-xs text-muted">{days.length ? `Game days ${days[0]} through ${days.at(-1)}. ` : 'No game-day history yet. '}
+        Paper results use recorded prices before trading fees. Each model is scored separately and picks can overlap.</p>
       <div>
         <StatStrip items={[
           { value: integrity.picks, label: 'FanDuel picks locked' },
@@ -93,12 +138,7 @@ export function Record() {
       </div>
 
       <Chain chain={data.chain} />
-      </Section>
-      <Clv data={data} />
-      <Days days={data.days} models={data.models} />
-      </details>
-    </div>
-  )
+    </Section>
 }
 
 function Models({ models }: { models: ModelRecord[] }) {

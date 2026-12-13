@@ -93,17 +93,19 @@ def test_a_slip_with_a_preview_leg_is_never_archived_to_a_trial(monkeypatch):
     monkeypatch.setattr(service, "_averages", dict)
     monkeypatch.setattr(service, "_tips", dict)
     archived = []
-    monkeypatch.setattr(service.suggestion_service, "archive_idea", lambda *a: archived.append(a) or "id")
+    monkeypatch.setattr(service.suggestion_service, "archive_idea", lambda *a, **kw: archived.append(a) or "id")
     monkeypatch.setattr(service, "preview_events", lambda book: {"e0"})
     service.clear_cache()
     [idea] = service.ideas(None, "kalshi", None, "Long shot")
-    assert idea["tracked_id"] is None                       # the shown slip used a preview leg
-    assert all("e0" not in set(table.loc[a[4], "event_id"]) for a in archived)   # never recorded
+    assert idea["offer_key"] is None
+    assert archived == []
     monkeypatch.setattr(service, "preview_events", lambda book: set())
     archived.clear()
     service.clear_cache()
     [idea] = service.ideas(None, "kalshi", None, "Long shot")
-    assert idea["tracked_id"] == "id" and len(archived) == 1
+    assert idea["offer_key"] and archived == []
+    service.record_offer("2099-11-23", "kalshi", "context-v2", "Long shot", None, idea["offer_key"])
+    assert len(archived) == 1
     service.clear_cache()
 
 
@@ -116,10 +118,69 @@ def test_the_trial_records_a_slip_from_fully_priced_games_when_the_shown_one_use
     monkeypatch.setattr(service, "_averages", dict)
     monkeypatch.setattr(service, "_tips", dict)
     archived = []
-    monkeypatch.setattr(service.suggestion_service, "archive_idea", lambda *a: archived.append(a[4]) or "id")
+    monkeypatch.setattr(service.suggestion_service, "archive_idea", lambda *a, **kw: archived.append(a[4]) or "id")
     monkeypatch.setattr(service, "preview_events", lambda book: {"e0"})
     service.clear_cache()
     [shown] = service.ideas(None, "kalshi", None, "Long shot")
     assert shown["tracked_id"] is None                         # the shown slip uses game e0's preview
+    service.capture_ideas("2099-11-23", "kalshi", "context-v2", "Long shot")
     assert len(archived) == 1 and "e0" not in set(table.loc[archived[0], "event_id"])
+    service.clear_cache()
+
+
+def test_the_preview_fallback_uses_starred_legs_and_only_counts_a_trial_entry(monkeypatch):
+    from edgefinder.tracking import suggested_record
+    from test_long_shot import leg
+
+    day, book, model = "2099-11-23", "fanduel", "context-v2"
+    prices = [-130, -135, -140, -300, -300, -190]
+    table = pd.DataFrame([leg(i, i, .85, odds=price, ev=(.85 * (1 - 100 / price) - 1) * 100)
+                          for i, price in enumerate(prices)]).assign(
+        quality=[{"eligible": True}] * 6, tip="2099-11-24T00:00:00Z", signal=["both"] * 5 + ["model"])
+    chosen = {"date": day, "book": book, "model": model}
+    monkeypatch.setattr(service, "candidates", lambda *a: (table, chosen))
+    monkeypatch.setattr(service, "_averages", dict)
+    monkeypatch.setattr(service, "_tips", dict)
+    monkeypatch.setattr(service, "preview_events", lambda book: {"e0", "e1", "e2"})
+    service.clear_cache()
+
+    shown = service.ideas(day, book, model, "Higher hit rate")
+    assert shown and all(idea["tracked_id"] is None for idea in shown)
+    service.capture_ideas(day, book, model, "Higher hit rate")
+    [recorded] = suggested_record.trial_offers(day)
+    assert {leg["quote_id"] for leg in recorded["payload"]["legs"]} == {3, 4}
+    assert suggested_record.summary()["offered"]["offered"] == 0
+    assert suggested_record.summary()["experiment"]["offered"] == 1
+    service.clear_cache()
+
+
+def test_nightly_capture_and_repeated_reads_leave_offers_empty_until_one_is_shown(monkeypatch):
+    from contextlib import closing
+
+    from fastapi.testclient import TestClient
+
+    from edgefinder.api.app import app
+    from edgefinder.tracking import suggested_record
+    from test_long_shot import leg
+
+    day, book, model, style = "2099-11-23", "fanduel", "context-v2", "Higher hit rate"
+    table = pd.DataFrame([leg(i, i, .85, odds=-150, ev=40) for i in range(6)]).assign(
+        quality=[{"eligible": True}] * 6, tip="2099-11-24T00:00:00Z", signal="both")
+    monkeypatch.setattr(service, "candidates", lambda *args: (table, {"date": day, "book": book, "model": model}))
+    monkeypatch.setattr(service, "_averages", dict)
+    monkeypatch.setattr(service, "_tips", dict)
+    monkeypatch.setattr(service, "preview_events", lambda book: set())
+    service.clear_cache()
+    service.capture_ideas(day, book, model, style)
+    ideas = service.ideas(day, book, model, style)
+    assert len(ideas) > 1 and ideas == service.ideas(day, book, model, style)
+    assert suggested_record.summary()["offered"]["offered"] == 0
+    assert suggested_record.summary()["experiment"]["offered"] == 1
+    request = {"date": day, "book": book, "model": model, "style": style, "offer_key": ideas[0]["offer_key"]}
+    with closing(TestClient(app)) as client:
+        first = client.post("/api/ideas/offer", json=request)
+        repeat = client.post("/api/ideas/offer", json=request)
+        assert first.status_code == repeat.status_code == 200
+        assert first.json()["tracked_id"] and first.json() == repeat.json()
+    assert suggested_record.summary()["offered"]["offered"] == 1
     service.clear_cache()

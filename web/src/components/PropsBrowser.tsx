@@ -8,7 +8,7 @@ export const STATS: Record<string, string> = { points: 'Points', rebounds: 'Rebo
 const SHOWN = 6     // players listed before "Show all"; the biggest names come first
 export const normalize = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
 
-export function PropsBrowser({ legs, selected, toggle, kalshi, expanded = false, other, searchOnly = false }: {
+export function PropsBrowser({ legs, selected, toggle, kalshi, expanded = false, other, searchOnly = false, loading = false }: {
   legs: Leg[]; selected: number[]; toggle: (id: number) => void; kalshi: boolean
   /** list everyone from the start (one game is chosen, so the list is already short) */
   expanded?: boolean
@@ -16,6 +16,7 @@ export function PropsBrowser({ legs, selected, toggle, kalshi, expanded = false,
   other?: { name: string; go: () => void }
   /** list nothing until a name is typed (or "On my slip" is ticked): a finder, not a list */
   searchOnly?: boolean
+  loading?: boolean
 }) {
   const [query, setQuery] = useState('')
   const [stat, setStat] = useState('points')
@@ -29,15 +30,18 @@ export function PropsBrowser({ legs, selected, toggle, kalshi, expanded = false,
   const idle = searchOnly && query === '' && !onlySelected
   return <section aria-label="Player props">
     <div className="flex flex-wrap items-center gap-2">
-      <Pills value={stat} onChange={setStat} options={Object.entries(STATS).map(([id, label]) => ({ id, label }))} />
+      {!searchOnly && <Pills value={stat} onChange={setStat} options={Object.entries(STATS).map(([id, label]) => ({ id, label }))} />}
       <input aria-label="Find a player" type="search" placeholder="Search players" value={query} onChange={(e) => setQuery(e.target.value)}
-        className="min-h-10 min-w-40 flex-1 rounded-full border border-line bg-raised px-4 text-sm" />
-      <label className="flex min-h-10 shrink-0 cursor-pointer items-center gap-2 text-xs text-muted">
+        className="min-h-11 min-w-40 flex-1 rounded-xl border border-line bg-raised px-4 text-base sm:text-sm" />
+      <label className="flex min-h-11 shrink-0 cursor-pointer items-center gap-2 text-xs text-muted">
         <input type="checkbox" checked={onlySelected} onChange={(e) => setOnlySelected(e.target.checked)} className="size-4 accent-accent" />On my slip
       </label>
     </div>
-    {/* the way to another price source shows even before a search, so a day without lines isn't a dead end */}
-    {!hasLines ? <div className="mt-3 rounded-2xl border border-dashed border-line px-5 py-6 text-center">
+    {searchOnly && !idle && !loading && <div className="mt-2">
+      <Pills label="Player prop stat" value={stat} onChange={setStat} options={Object.entries(STATS).map(([id, label]) => ({ id, label }))} compact />
+    </div>}
+    {loading ? (!idle && <p role="status" className="mt-2 text-sm text-muted">Loading player props…</p>)
+      : idle && legs.length ? null : !hasLines ? <div className="mt-3 rounded-2xl border border-dashed border-line px-5 py-6 text-center">
       <div className="font-bold">No {STATS[stat]} lines from this price source</div>
       {other && <button type="button" onClick={other.go} className="mt-3 min-h-10 rounded-full bg-button px-4 text-sm font-bold text-button-text">See {other.name} lines</button>}
     </div> : idle ? null : rows.length === 0 ? <div className="mt-3"><Empty title="No matching props" hint="Try another game or player." /></div> : <>
@@ -58,19 +62,17 @@ export function PickStar({ on = false }: { on?: boolean }) {
 }
 
 /** `compact` is for a row under its player's own heading: no photo, the stat named instead. */
-export function PropRow({ row, slip, toggle, kalshi, compact = false, inGame = false, team, locked = false }: {
+export function PropRow({ row, slip, toggle, kalshi, compact = false, locked = false, preferMain = false }: {
   row: Row; slip: number[]; toggle: (id: number) => void; kalshi: boolean; compact?: boolean
-  /** on a game's own page: the game is already named above, so it is left off the row */
-  inGame?: boolean
-  /** the player's team code, shown first on a game's page where both teams share one list */
-  team?: string
   /** the game has started: its pregame prices can't be added, only taken off the slip */
   locked?: boolean
+  /** Use the market's default line first unless the player already selected another. */
+  preferMain?: boolean
 }) {
   const selected = row.steps.find((s) => slip.includes(s.yes.id) || (s.no && slip.includes(s.no.id)))
   const selection = selected ? `${selected.yes.id}:${slip.includes(selected.yes.id) ? 'yes' : 'no'}` : ''
   // the model's tracked pick on this prop, if it made one: the row opens on that line
-  const pickStep = row.steps.find((s) => s.yes.pick || s.no?.pick)
+  const pickStep = preferMain ? undefined : row.steps.find((s) => s.yes.pick || s.no?.pick)
   // the step being looked at; a new selection (from an idea, say) brings its own step into view
   const [choice, setChoice] = useState({ id: (selected ?? pickStep ?? defaultStep(row)).yes.id, selection })
   const step = (choice.selection === selection ? row.steps.find((s) => s.yes.id === choice.id) : selected) ?? defaultStep(row)
@@ -93,7 +95,7 @@ export function PropRow({ row, slip, toggle, kalshi, compact = false, inGame = f
     const plus = kalshi || leg.side.endsWith('+')
     const word = plus ? (no ? 'No' : 'Yes') : (no ? 'Under' : 'Over')
     const name = kalshi ? word : leg.side.endsWith('+') ? 'At least' : word
-    const top = kalshi ? `${word} ${stepText(step)}` : plus ? stepText(step) : `${no ? 'U' : 'O'} ${leg.line}`
+    const top = kalshi ? `${word} ${stepText(step)}` : plus ? stepText(step) : `${compact ? word : no ? 'U' : 'O'} ${leg.line}`
     const price = american(leg.odds)
     return <button type="button" aria-pressed={on} aria-label={`${name} ${row.player} ${stepText(step)} ${label}${leg.pick ? (leg.signal === 'both' ? ', model and price pick' : ', model pick') : leg.signal === 'price' ? ', price over fair' : ''}`} onClick={() => toggle(leg.id)} disabled={locked && !on}
       className={`relative flex h-12 disabled:cursor-not-allowed disabled:opacity-40 w-[4.25rem] shrink-0 sm:w-[5.25rem] flex-col items-center justify-center rounded-lg border leading-tight transition-colors ${on ? 'border-button bg-button text-button-text' : leg.pick ? 'border-good bg-raised-2 hover:border-good' : 'border-line bg-raised-2 hover:border-line-strong'}`}>
@@ -119,16 +121,23 @@ export function PropRow({ row, slip, toggle, kalshi, compact = false, inGame = f
       {!compact && <div className="hidden sm:block"><Photo src={row.photo} size={36} /></div>}
       <div className="min-w-0 flex-1">
         <div className="line-clamp-2 text-sm font-bold leading-tight">{compact ? label : row.player}<InjuryBadge status={step.yes.quality?.injury} /></div>
-        {pickText && <div className="mt-0.5 text-xs font-bold text-good">★ {picked?.signal === 'both'
-          ? <>{pickModel} + price: {pickText} · {edgeText(picked)}</> : <>{pickModel} pick: {pickText}</>}</div>}
-        {!pickText && priced && <div className="mt-0.5 text-xs font-bold text-accent">+EV price: {priced.side} {priced.line} · {edgeText(priced)}</div>}
-        <div className="mt-0.5 text-xs leading-snug tabular-nums text-muted">
-          {[!compact && (inGame ? team : row.game_short),
+        {pickText && <div className="mt-0.5 text-xs font-bold text-good">★ {compact
+          ? (picked?.signal === 'both' ? 'Model + price' : `${pickModel} pick`)
+          : picked?.signal === 'both'
+            ? <>{pickModel} + price: {pickText} · {edgeText(picked)}</> : <>{pickModel} pick: {pickText}</>}</div>}
+        {!pickText && priced && <div className="mt-0.5 text-xs font-bold text-accent">{compact
+          ? 'Price signal' : `+EV price: ${priced.side} ${priced.line} · ${edgeText(priced)}`}</div>}
+        {compact ? <div className="mt-1 space-y-0.5 text-xs leading-snug text-muted tabular-nums">
+          {projection != null && <p>Projection <b className="text-text">{projection.toFixed(1)}</b></p>}
+          {average?.last10 != null ? <p>Last 10 avg <b className="text-text">{average.last10.toFixed(1)}</b></p>
+            : average?.season != null && <p>Season avg <b className="text-text">{average.season.toFixed(1)}</b></p>}
+        </div> : <div className="mt-0.5 text-xs leading-snug tabular-nums text-muted">
+          {[row.game_short,
             average && <>avg <b className="text-text">{average.season?.toFixed(1) ?? '–'}</b> · L10 <b className="text-text">{average.last10?.toFixed(1) ?? '–'}</b></>,
             projection != null && <>proj <b className="text-text">{projection.toFixed(1)}</b></>,
             <RecentRecord recent={(noSelected && step.no ? step.no : step.yes).recent} />]
             .filter(Boolean).map((part, i) => <Fragment key={i}>{i > 0 && ' · '}<span>{part}</span></Fragment>)}
-        </div>
+        </div>}
       </div>
       <div className="flex shrink-0 gap-1 sm:gap-1.5">{button(step.yes)}{step.no && button(step.no, true)}</div>
       <button type="button" aria-expanded={open} aria-label={`Details for ${row.player} ${label}`} onClick={() => setOpen((v) => !v)}
@@ -137,6 +146,7 @@ export function PropRow({ row, slip, toggle, kalshi, compact = false, inGame = f
       </button>
     </div>
     {open && <div className="mt-2 space-y-2 rounded-xl bg-raised-2/60 p-3 text-xs text-muted">
+      {compact && average?.season != null && <p>Season avg <b className="text-text">{average.season.toFixed(1)}</b></p>}
       {row.steps.length > 1 && <div>
         <div className="mb-1">Other lines</div>
         <div ref={strip} className="no-scrollbar -mx-1 flex gap-1 overflow-x-auto px-1">

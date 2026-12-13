@@ -11,6 +11,8 @@ const leg = (id: number, over: Partial<Leg>): Leg => ({
 it('stars Over / Under only when model and price agree, and X+ on the model alone', () => {
   expect(starred(leg(1, { pick: true, signal: 'model' }))).toBe(false)
   expect(starred(leg(1, { pick: true, signal: 'both' }))).toBe(true)
+  expect(starred(leg(1, { pick: true, signal: 'both', starred: false, ev_pct: 2.0 }))).toBe(false)
+  expect(starred(leg(1, { signal: 'both', starred: true }))).toBe(true)
   expect(starred(leg(1, { signal: 'price' }))).toBe(false)
   expect(starred(leg(1, { side: '25+', pick: true, signal: 'model' }))).toBe(true)
   const [shown] = withStars([leg(1, { pick: true, signal: 'model' })])

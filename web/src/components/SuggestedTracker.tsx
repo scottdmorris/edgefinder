@@ -2,6 +2,7 @@
 // by leg. They are fixed at their pregame prices, so this shows how a suggestion is doing, not
 // a slip that can still be bet.
 import type { SuggestedLive, TrackedLeg } from '../lib/api'
+import { bettingStyleLabel } from '../lib/bettingStyles'
 import { Photo } from './ui'
 
 const BADGE: Record<string, string> = {
@@ -50,7 +51,7 @@ export function SuggestedTracker({ slips, error }: { slips: SuggestedLive[] | nu
         return <details key={slip.id} className="rounded-2xl border border-line bg-raised px-4 py-3">
           <summary className="flex min-h-10 cursor-pointer list-none items-center gap-3">
             <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-bold">{slip.style} · {slip.legs_count} legs · {slip.book_name}</div>
+              <div className="truncate text-sm font-bold">{bettingStyleLabel(slip.style)} · {slip.legs_count} legs · {slip.book_name}</div>
               <div className="truncate text-xs text-muted">{legs.length ? tally(legs) : slip.error ?? 'Waiting for the games'} · paid {slip.pays.toFixed(2)}× · {slip.chance_pct.toFixed(0)}% chance</div>
             </div>
             {slip.tracked && <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${BADGE[slip.tracked.status] ?? ''}`}>{slip.tracked.status}</span>}

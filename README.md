@@ -133,6 +133,16 @@ rebounds, assists and threes lines, get a free PropLine key at https://prop-line
 (1,000 requests a day) and put it in `data/propline_key.txt` (git-ignored) or the
 `PROPLINE_API_KEY` environment variable.
 
+### Create a Kalshi combo from a paper slip
+
+Set `KALSHI_API_KEY_ID` and `KALSHI_PRIVATE_KEY_PATH` in the environment of the
+local web server, then restart it. Keep the PEM key outside this repo and its
+served files. Kalshi currently requires the `write::trade` scope for combo
+market creation. The app uses the key only for the create-market endpoint.
+The control is available on localhost after every selection matches an open
+Kalshi contract. It opens the confirmed combo market for review. The public
+preview exposes only the existing copy and individual market links.
+
 ```powershell
 .venv\Scripts\python scripts\nba_props_snapshot.py --dry-run   # what is due; spends nothing
 .venv\Scripts\python scripts\nba_props_snapshot.py             # one snapshot cycle
@@ -233,13 +243,34 @@ machine that wrote it. Details are in the methodology document.
 
 ## Data and licensing
 
-The code is licensed for noncommercial use (see below). The data it reads is
-not covered by that license and has its own terms: The Odds API (the free tier
-is for personal use), Kalshi's public market data, the NBA's stats and live
-feeds through the unofficial `nba_api` client, and ESPN's injury report. Player
-photos and team logos shown in the app come from the NBA's content network and
-are not included in this repository. A public or commercial product would need
-licensed replacements for all of these.
+The code is licensed for noncommercial use (see below). Data and images have
+their own terms. [The Odds API](https://the-odds-api.com/terms-and-conditions.html)
+and [PropLine](https://prop-line.com/terms) permit certain in-app displays and
+restrict redistribution. The NBA stats, live feeds, team logos, and headshots,
+Kalshi market data, and ESPN injury reports must each be checked against the
+rights you have for the proposed public site.
+
+### Public feedback preview
+
+Once public display rights for the feeds and images on the site are confirmed,
+build `web/dist` and set `EDGEFINDER_PUBLIC_PREVIEW=1` on a separate hosted
+instance. The visitor API keeps the live views, paper slip estimates, and
+record available. Manual odds refreshes, visitor paper-offer writes, and the
+interactive API docs are disabled. Scheduled collectors still run separately.
+
+Serve the instance behind an HTTPS gateway with per-client rate limits for
+`/api/` and a concurrency limit at the origin. Keep the origin private, store
+provider keys in the host's secret store, and give the web process read-only
+access to the scheduler's data. Verify the health endpoint advertises
+`public_preview: true` and smoke-test from outside the hosting network before
+sharing a URL. In particular, review the [NBA terms](https://www.nba.com/termsofuse)
+and the [Kalshi developer agreement](https://kalshi-public-docs.s3.amazonaws.com/Kalshi-Developer-Agreement.pdf)
+before making the current feeds public.
+
+Run a single web worker for live quote sampling. The local app saves recent
+moneyline history in `data/nba_live_moneylines.json`. For a hosted preview,
+set `EDGEFINDER_LIVE_HISTORY_PATH` to a file on a separate writable volume
+to keep the sampled history across restarts with the scheduler data read-only.
 
 ## Does it beat the market? A full-season test
 

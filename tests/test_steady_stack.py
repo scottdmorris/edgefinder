@@ -4,6 +4,7 @@ few fixed sizes."""
 
 import pandas as pd
 
+from edgefinder.api import service
 from edgefinder.tracking import nba_parlay
 
 
@@ -60,3 +61,26 @@ def test_bigger_stacks_are_less_likely_and_pay_more():
 def test_too_few_legs_gives_nothing():
     assert nba_parlay.steady_stack_slips(table(games=1, per_game=2)).empty   # 2 legs < 3
     assert nba_parlay.steady_stack_slips(table().iloc[:0]).empty
+
+
+def test_suggested_stacks_stop_at_ten_and_each_size_can_enter_its_trial(monkeypatch):
+    service.clear_cache()
+    day = "2099-12-12"
+    legs = table(games=3, per_game=6).assign(Odds=-1100)
+    legs["quality"] = [{"eligible": True} for _ in legs.index]
+    monkeypatch.setattr(service, "candidates", lambda *args: (legs, {"date": day, "book": "kalshi", "model": "context-v2"}))
+    monkeypatch.setattr(service, "_tips", dict)
+    monkeypatch.setattr(service, "preview_events", lambda book: set())
+    monkeypatch.setattr(service, "steady_stack_order", lambda date, table: list(table.index))
+    sizes = []
+    monkeypatch.setattr(service.suggestion_service, "archive_idea",
+                        lambda chosen, style, game, table, ids, *args, **kw: sizes.append(len(ids)) or "trial")
+
+    try:
+        ideas = service.ideas(day, "kalshi", "context-v2", "Steady stack")
+        assert [len(idea["legs"]) for idea in ideas] == [3, 5, 8, 10]
+        assert {idea["no_modeled_edge"] for idea in ideas} == {True}
+        service.capture_ideas(day, "kalshi", "context-v2", "Steady stack")
+        assert sizes == [3, 5, 8, 10]
+    finally:
+        service.clear_cache()

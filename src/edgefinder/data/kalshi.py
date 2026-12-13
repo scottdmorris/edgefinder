@@ -29,6 +29,7 @@ REQUEST_TIMEOUT = 20
 PAGE_LIMIT = 200
 MAX_PAGES = 20  # a safety stop; one series is a few hundred markets at most
 BOOK = "kalshi"
+GAME_WINNERS = "KXNBAGAME"
 
 # Kalshi series ticker -> the stat key used by models.nba_stat_model.STATS.
 # KXNBAGAME (game winners) is deliberately absent.
@@ -239,6 +240,25 @@ def fetch_series(series: str) -> dict:
     raises KalshiDataError, with no URL or response details in the message."""
     if series not in SERIES_STATS:
         raise KalshiDataError("Unsupported Kalshi series")
+    return _fetch_open_series(series)
+
+
+def fetch_game_winners() -> dict:
+    return _fetch_open_series(GAME_WINNERS)
+
+
+def game_winner_asks(payload: dict, day: date, away: str, home: str) -> tuple[float, float] | None:
+    """Both teams' YES asks from the same open full-game winner event."""
+    month = tuple(_MONTHS)[day.month - 1]
+    event = f"{GAME_WINNERS}-{day.year % 100:02}{month}{day.day:02}{away}{home}"
+    asks = {row.get("ticker"): _price(row.get("yes_ask_dollars"))
+            for row in payload.get("markets", [])
+            if row.get("event_ticker") == event and row.get("status") in ("active", "open")}
+    away_ask, home_ask = asks.get(f"{event}-{away}"), asks.get(f"{event}-{home}")
+    return (away_ask, home_ask) if away_ask is not None and home_ask is not None else None
+
+
+def _fetch_open_series(series: str) -> dict:
     markets: list = []
     cursor = None
     for _ in range(MAX_PAGES):

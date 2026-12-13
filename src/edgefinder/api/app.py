@@ -3,18 +3,20 @@
 Run with:  .venv\\Scripts\\uvicorn edgefinder.api.app:app --app-dir src --port 8000
 
 Routes read what the scheduled jobs recorded; none spends Odds API requests or writes model
-picks to the ledger. The one exception to "read only" is POST /api/refresh, which spends one
-PropLine request (at most every 5 minutes) to archive fresh sportsbook prices. Suggested slips returned to visitors have a separate paper archive. When web/dist exists (after `npm run build` in web/), the same server also
+picks to the ledger. POST /api/refresh archives fresh pregame prices. Live markets share
+one PropLine slate request per minute during games. Suggested slips returned to visitors
+have a separate paper archive. When web/dist exists (after `npm run build` in web/), the same server also
 serves the app itself at "/", so one address works on a PC or a phone.
 """
 
 import datetime as dt
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,7 +24,8 @@ from pydantic import BaseModel, Field
 
 from ..data import nba_live, propline
 from ..tracking import nba_parlay
-from . import ev, live, players, record, review, service, showcase, teams
+from . import ev, kalshi_combo, live, live_markets, players, record, review, service, showcase, slip_handoff, teams
+from .public_preview import PublicPreview
 
 WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
 MAX_LEGS = 12
@@ -36,7 +39,8 @@ def warm_up() -> None:
     """Build the opening boards, their suggested slips and the record in the background as the server starts, so the
     first visitor doesn't wait for them."""
     # the boards first, the default book's first of all: they are what a visitor opens on
-    steps = [(f"{book} board", lambda book=book: service.board(None, book)) for book in WARM_BOOKS]
+    steps = [(f"{book} board", lambda book=book: service.board(None, book, include_extras=False))
+             for book in WARM_BOOKS]
     steps += [(f"{book} {style}", lambda book=book, style=style: service.ideas(None, book, None, style))
               for book in WARM_BOOKS for style in WARM_STYLES]
     steps.append(("record", record.record))
@@ -52,14 +56,38 @@ def warm_up() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    history_setting = os.getenv("EDGEFINDER_LIVE_HISTORY_PATH")
+    history_path = Path(history_setting) if history_setting else (
+        None if app.state.public_preview else live_markets.HISTORY_PATH)
+    if history_path is not None:
+        live_markets.restore_history(history_path)
     warm_up()
-    yield
+    stopping = Event()
+
+    def sample_moneylines() -> None:
+        saved = None
+        while not stopping.is_set():
+            try:
+                live.capture_moneylines()
+                if history_path is not None:
+                    saved = live_markets.save_history(history_path, saved)
+            except Exception:
+                service.log.exception("Live moneyline sample failed")
+            stopping.wait(live_markets.POLL_SECONDS)
+
+    Thread(target=sample_moneylines, name="live-moneylines", daemon=True).start()
+    try:
+        yield
+    finally:
+        stopping.set()
 
 
 app = FastAPI(title="Ball Knowledge", docs_url="/api/docs", openapi_url="/api/openapi.json",
               lifespan=lifespan)
+app.state.public_preview = os.getenv("EDGEFINDER_PUBLIC_PREVIEW") == "1"
 # the board is ~2 MB of JSON; compressed it is a small fraction of that over a phone connection
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
+app.add_middleware(PublicPreview)
 
 
 class SlipRequest(BaseModel):
@@ -81,7 +109,8 @@ def _guard(call):
 
 @app.get("/api/health")
 def health() -> dict:
-    return service.health()
+    status = service.health()
+    return {**status, "public_preview": True} if app.state.public_preview else status
 
 
 @app.get("/api/days")
@@ -90,14 +119,49 @@ def days() -> list[dict]:
 
 
 @app.get("/api/board")
-def board(date: str | None = None, book: str | None = None, model: str | None = None) -> dict:
-    return _guard(lambda: service.board(date, book, model))
+def board(date: str | None = None, book: str | None = None, model: str | None = None,
+          include_extras: bool = True) -> dict:
+    return _guard(lambda: service.board(date, book, model, include_extras=include_extras))
+
+
+@app.get("/api/board/slate")
+def board_slate(date: str | None = None, book: str | None = None, model: str | None = None) -> dict:
+    return _guard(lambda: service.board_slate(date, book, model))
 
 
 @app.get("/api/ideas")
 def ideas(style: str, date: str | None = None, book: str | None = None,
           model: str | None = None, game: str | None = None) -> list[dict]:
-    return _guard(lambda: service.ideas(date, book, model, style, game))
+    return _visitor_ideas(_guard(lambda: service.ideas(date, book, model, style, game)))
+
+
+def _visitor_ideas(ideas: list[dict]) -> list[dict]:
+    if app.state.public_preview:
+        return [{**idea, "offer_key": None} for idea in ideas]
+    return ideas
+
+
+@app.get("/api/ideas/opening")
+def opening_ideas(style: str, date: str | None = None, book: str | None = None,
+                  model: str | None = None, game: str | None = None) -> dict:
+    result = _guard(lambda: service.opening_ideas(date, book, model, style, game))
+    return {**result, "ideas": _visitor_ideas(result["ideas"])}
+
+
+class IdeaOffer(BaseModel):
+    date: str
+    book: str
+    model: str
+    style: str
+    game: str | None = None
+    offer_key: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@app.post("/api/ideas/offer")
+def record_offer(offer: IdeaOffer) -> dict:
+    receipt = _guard(lambda: service.record_offer(offer.date, offer.book, offer.model, offer.style,
+                                                 offer.game, offer.offer_key))
+    return {"tracked_id": receipt}
 
 
 @app.get("/api/simulate")
@@ -123,6 +187,29 @@ class TrackRequest(BaseModel):
     book: str | None = None
     model: str | None = None
     legs: list[int] = Field(default_factory=list, max_length=MAX_LEGS)
+
+
+@app.post("/api/slip/handoff/{destination}")
+def handoff(selection: TrackRequest, destination: Literal["kalshi", "fanduel"], request: Request) -> dict:
+    result = _guard(lambda: slip_handoff.resolve(selection.date, selection.book, selection.model,
+                                                  selection.legs, destination))
+    if destination == "kalshi" and kalshi_combo.local_request(request):
+        result["combo_creation_available"] = kalshi_combo.configured()
+    return result
+
+
+class ComboRequest(TrackRequest):
+    legs: list[int] = Field(min_length=2, max_length=MAX_LEGS)
+
+
+@app.post("/api/slip/kalshi-combo", include_in_schema=False)
+def create_kalshi_combo(selection: ComboRequest, request: Request) -> dict:
+    if not kalshi_combo.local_request(request):
+        raise HTTPException(status_code=403, detail="Combo creation is available from the private local app.")
+    try:
+        return _guard(lambda: kalshi_combo.create(selection.date, selection.book, selection.model, selection.legs))
+    except kalshi_combo.ComboError as error:
+        raise HTTPException(status_code=error.status, detail=str(error)) from error
 
 
 def _feed(call):
@@ -163,6 +250,11 @@ def live_suggested() -> list[dict]:
 @app.get("/api/live/{game_id}")
 def live_game(game_id: str) -> dict:
     return _feed(lambda: live.game_detail(game_id))
+
+
+@app.get("/api/live/{game_id}/markets")
+def live_game_markets(game_id: str) -> dict:
+    return _feed(lambda: live.game_markets(game_id))
 
 
 @app.post("/api/live/track")

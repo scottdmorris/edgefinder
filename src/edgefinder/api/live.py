@@ -13,7 +13,7 @@ from ..data.nba_live import GameDetail, LiveGame
 from ..tracking import nba_game_view as view
 from ..tracking import nba_parlay, nba_slip_tracker, suggested_record
 from ..data import team_colors
-from . import service
+from . import live_markets, service
 
 FEED_SECONDS = 8             # the page refreshes every 10s; each refresh then gets a new read
 PLAYS_SHOWN = 40
@@ -109,7 +109,7 @@ def game_card(game: LiveGame, detail: GameDetail | None = None) -> dict:
     away_color, home_color = team_colors.matchup_colors(game.away, game.home)
     return {
         "id": game.game_id, "state": STATES.get(game.status, "upcoming"),
-        "status": _status(game),
+        "status": _status(game), "tip": game.tip,
         "received_at": _scoreboard_feed()["received_at"],
         "detail_received_at": _detail_feed(game)["received_at"] if detail is not None else None,
         "detail_available": detail is not None,
@@ -197,6 +197,18 @@ def game_detail(game_id: str) -> dict:
 
 def board() -> list[dict]:
     return [game_card(g, d) for g, d in current_games()]
+
+
+def game_markets(game_id: str) -> dict:
+    slate = _scoreboard()
+    game = next((game for game in slate if game.game_id == game_id), None)
+    if game is None:
+        raise service.NotFound(f"no game {game_id} on tonight's board")
+    return live_markets.markets(game, slate)
+
+
+def capture_moneylines() -> None:
+    live_markets.capture_in_play(_scoreboard())
 
 
 def _alert(row, game: LiveGame | None, detail: GameDetail | None) -> str:

@@ -98,5 +98,5 @@ export function useSlip(market: string | null, legsById: Map<number, Leg>) {
     const was = slip.snapshots[id]?.odds, now = legsById.get(id)!
     return was !== undefined && was !== now.odds ? [{ id, player: now.player, was, now: now.odds }] : []
   })
-  return { legs, toggle, set, clear, unavailable, moved, estimate: slip.estimate, rememberEstimate }
+  return { ids, legs, toggle, set, clear, unavailable, moved, estimate: slip.estimate, rememberEstimate }
 }

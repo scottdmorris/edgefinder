@@ -1,7 +1,7 @@
 """Each game's moneyline from PropLine, archived beside the prop lines, and the market's
 no-vig win chance for each side.
 
-PropLine returns FanDuel's and DraftKings' full-game moneylines ("h2h") in the same bulk
+PropLine returns FanDuel, DraftKings and Kalshi full-game moneylines ("h2h") in the same bulk
 request the snapshot job already makes for player props, so they cost no extra request.
 Outcomes are matched by their `side` ("home" / "away"), since the books spell team names
 differently ("LA Lakers"). These prices are for display only: they never enter the
@@ -27,15 +27,15 @@ def parse(game: dict) -> list[dict]:
     rows = []
     for listing in game.get("bookmakers") or []:
         book = listing.get("key")
-        if book not in propline.BOOKS:
+        if book not in propline.MONEYLINE_BOOKS:
             continue
         for market in listing.get("markets") or []:
             if (market.get("key") != MARKET or market.get("line_type") != "main"
-                    or market.get("period")):
+                    or market.get("period") or market.get("suspended_at")):
                 continue
             outcomes = market.get("outcomes") or []
             prices = {o.get("side"): o.get("price") for o in outcomes}
-            if prices.get("away") is None or prices.get("home") is None:
+            if any(not valid_odds(prices.get(side)) for side in ("away", "home")):
                 continue
             changed = max(filter(None, (o.get("last_change_at") for o in outcomes)), default=None)
             rows.append({"book": book, "away_odds": prices["away"], "home_odds": prices["home"],
@@ -44,11 +44,22 @@ def parse(game: dict) -> list[dict]:
     return rows
 
 
+def valid_odds(price) -> bool:
+    return isinstance(price, (int, float)) and abs(price) >= 100 and float(price).is_integer()
+
+
 def win_pcts(away_odds: float, home_odds: float) -> tuple[float, float]:
-    """Each side's win chance in percent with the book's margin taken out."""
-    away, home = odds_math.devig_two_way(odds_math.implied_prob(away_odds),
-                                         odds_math.implied_prob(home_odds))
-    return round(away * 100, 1), round(home * 100, 1)
+    """Normalize both prices' implied probabilities to sum to 100%."""
+    away, _ = odds_math.devig_two_way(odds_math.implied_prob(away_odds),
+                                     odds_math.implied_prob(home_odds))
+    away_tenths = round(away * 1000)
+    return away_tenths / 10, (1000 - away_tenths) / 10
+
+
+def quote(book: str, away_odds: float, home_odds: float, as_of: str) -> dict:
+    away_pct, home_pct = win_pcts(away_odds, home_odds)
+    return {"book": book, "away_odds": int(away_odds), "home_odds": int(home_odds),
+            "away_pct": away_pct, "home_pct": home_pct, "as_of": as_of}
 
 
 def archive(games: list[dict], due: list[tuple[dict, str]], fetched_at: str,
@@ -91,8 +102,6 @@ def latest(frame: pd.DataFrame, book: str) -> dict[str, dict]:
     ordered = frame.assign(_mine=frame["book"] == book).sort_values(["_mine", "fetched_at"])
     found = {}
     for row in ordered.drop_duplicates("event_id", keep="last").itertuples(index=False):
-        away_pct, home_pct = win_pcts(row.away_odds, row.home_odds)
-        found[str(row.event_id)] = {"book": row.book, "away_odds": int(row.away_odds),
-                                    "home_odds": int(row.home_odds), "away_pct": away_pct,
-                                    "home_pct": home_pct, "as_of": row.fetched_at}
+        if valid_odds(row.away_odds) and valid_odds(row.home_odds):
+            found[str(row.event_id)] = quote(row.book, row.away_odds, row.home_odds, row.fetched_at)
     return found

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { BoardGame, Leg } from '../lib/api'
 import { GameCards } from './GameCards'
@@ -19,6 +19,7 @@ const legs = [
 ]
 const rungs = [leg(7, 'Ja Morant', 2, 'MEM', 'points', '20+', 19.5, -250), leg(8, 'Ja Morant', 2, 'MEM', 'points', '30+', 29.5, 260),
   leg(9, 'Ja Morant', 2, 'MEM', 'points', '25+', 24.5, 110)]
+const openProps = () => fireEvent.click(screen.getByRole('radio', { name: 'Player props' }))
 
 it('lists games as cards in the order given, with a choice for every game', () => {
   const choose = vi.fn()
@@ -38,55 +39,64 @@ it('lays the games out as a list to choose from, with no "All games" card', () =
   expect(screen.getByRole('button', { name: /^MEM @ CHA/ })).toBeTruthy()
 })
 
-it("opens on the game's first stat with both teams in one list, biggest averages first, and a way back", () => {
+it('shows players from both teams by recent minutes and opens another stat within a player', () => {
   const back = vi.fn()
-  const averaged = legs.map((l) => ({ ...l, average: l.player === 'Coby White' ? { season: 19.2, last10: 21 } : { season: 25.1, last10: 24 } }))
+  const averaged = legs.map((l) => ({ ...l,
+    average: l.player === 'Coby White' ? { season: 29.2, last10: 31 } : { season: 25.1, last10: 24 },
+    minutes_last10: l.player === 'Coby White' ? 27.8 : 34.2,
+  }))
   render(<GameProps game={game} legs={averaged} selected={[]} toggle={vi.fn()} kalshi={false} onBack={back} />)
-  expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(['Points', '3PM'])   // only stats it has
-  expect(screen.queryByRole('region', { name: /^[A-Z]{3} props$/ })).toBeNull()             // no split by team
+  openProps()
+  expect(screen.getAllByRole('article').map((card) => card.getAttribute('aria-label'))).toEqual(['Ja Morant', 'Coby White'])
   const overs = screen.getAllByRole('button', { name: /^Over .* Points$/ })
   expect(overs.map((b) => b.getAttribute('aria-label'))).toEqual(['Over Ja Morant 24.5 Points', 'Over Coby White 17.5 Points'])
-  expect(overs[0].textContent).toBe('O 24.5-110')
-  expect(screen.getByText('MEM')).toBeTruthy()                         // each row names its team
-  expect(screen.queryByRole('button', { name: 'Over Coby White 1.5 3PM' })).toBeNull()
-  fireEvent.click(screen.getByRole('radio', { name: '3PM' }))
+  expect(overs[0].textContent).toBe('Over 24.5-110')
+  expect(screen.getByText(/MEM · 34.2 min/)).toBeTruthy()
+  const more = screen.getByLabelText('More props for Coby White')
+  expect(more.closest('details')?.open).toBe(false)
+  fireEvent.click(more)
+  expect(more.closest('details')?.open).toBe(true)
   expect(screen.getByRole('button', { name: 'Over Coby White 1.5 3PM' })).toBeTruthy()
-  expect(screen.queryByText('Ja Morant')).toBeNull()
+  expect(screen.getByRole('article', { name: 'Ja Morant' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '‹ All games' }))
   expect(back).toHaveBeenCalled()
 })
 
-it('opens on the X+ ladder, lowest rung first with the model’s chance on each, and switches to Over / Under', () => {
+it('opens on main Over and Under prices and discloses the selected milestone with other rungs', () => {
   const toggle = vi.fn()
   const record = { points: { model: 'Shot profile', wins: 47, losses: 68, units: -15.6, roi_pct: -13.6 } }
   render(<GameProps game={game} legs={[...legs, ...rungs]} selected={[9]} toggle={toggle} kalshi={false} xPlusRecord={record} />)
-  expect(screen.getAllByRole('radio').map((r) => r.textContent).slice(-2)).toEqual(['Points X+', 'Over / Under'])
+  openProps()
+  expect(screen.getByRole('button', { name: 'Over Ja Morant 24.5 Points' })).toBeTruthy()
+  const more = screen.getByLabelText('More props for Ja Morant')
+  expect(more.closest('details')?.open).toBe(false)
+  fireEvent.click(more)
+  expect(more.closest('details')?.open).toBe(true)
   const ladder = screen.getAllByRole('button', { name: /^At least Ja Morant/ })
-  expect(ladder.map((b) => b.textContent)).toEqual(['20+-25055%', '25++11055%', '30++26055%'])
+  expect(ladder.map((b) => b.textContent)).toEqual(['20+ Points-250· 55%', '25+ Points+110· 55%', '30+ Points+260· 55%'])
   expect(ladder[1].getAttribute('aria-pressed')).toBe('true')
   fireEvent.click(ladder[2])
   expect(toggle).toHaveBeenCalledWith(8)
-  expect(screen.queryByText('Coby White')).toBeNull()                 // he has no ladder
+  expect(screen.getByRole('article', { name: 'Coby White' })).toBeTruthy()
   expect(screen.getByText(/47-68/).textContent).toMatch(/47-68,\s+-15.6 units \(-13.6%\)/)
-  fireEvent.click(screen.getByRole('radio', { name: 'Over / Under' }))
-  expect(screen.queryByRole('button', { name: /^At least/ })).toBeNull()
-  expect(screen.getByRole('button', { name: 'Over Coby White 17.5 Points' })).toBeTruthy()
 })
 
-it('falls back to the first stat when the chosen one is gone after a switch of book or day', () => {
+it('drops a player’s unavailable markets after a switch of book or day', () => {
   const props = { game, selected: [], toggle: vi.fn(), kalshi: false }
   const threesRung = leg(10, 'Coby White', 1, 'CHA', 'threes', '2+', 1.5, 120)
   const { rerender } = render(<GameProps {...props} legs={[...legs, ...rungs, threesRung]} />)
-  fireEvent.click(screen.getByRole('radio', { name: '3PM' }))
-  fireEvent.click(screen.getByRole('radio', { name: 'Over / Under' }))
+  openProps()
+  fireEvent.click(screen.getByLabelText('More props for Coby White'))
+  expect(screen.getByRole('button', { name: 'Over Coby White 1.5 3PM' })).toBeTruthy()
   rerender(<GameProps {...props} legs={[...legs, ...rungs].filter((l) => l.stat === 'points')} />)
-  expect(screen.getByRole('radio', { name: 'Points' }).getAttribute('aria-checked')).toBe('true')
-  expect(screen.getByRole('button', { name: 'At least Ja Morant 20+ Points' })).toBeTruthy()   // its X+, like a tap
+  expect(screen.queryByLabelText('More props for Coby White')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Over Coby White 17.5 Points' })).toBeTruthy()
 })
 
-it('offers no market switch when a stat has only one kind of line', () => {
+it('skips the alternate control when a player has only a main line', () => {
   render(<GameProps game={game} legs={legs} selected={[]} toggle={vi.fn()} kalshi={false} />)
-  expect(screen.queryByRole('radio', { name: 'Points X+' })).toBeNull()
+  openProps()
+  expect(screen.queryByLabelText('More props for Ja Morant')).toBeNull()
 })
 
 const priced: BoardGame = { ...game, moneyline: { book: 'fanduel', away_odds: 128, home_odds: -150,
@@ -111,29 +121,61 @@ it("shows both teams' moneylines and win chances under the matchup", () => {
   render(<GameProps game={priced} legs={legs} selected={[]} toggle={vi.fn()} kalshi={false} />)
   expect(screen.getByText('MEM', { selector: 'b' }).parentElement?.textContent).toMatch(/MEM \+128 · 42% to win/)
   expect(screen.getByText('CHA', { selector: 'b' }).parentElement?.textContent).toMatch(/CHA -150 · 58% to win/)
-  expect(screen.getByTitle(/FanDuel moneyline, vig removed/)).toBeTruthy()
+  expect(screen.getByTitle('Win chance with the sportsbook margin removed')).toBeTruthy()
 })
 
-it("marks the model's tracked picks on their prices, counts them, and can show them alone", () => {
+it('features two different players on Overview and explains the signals', () => {
+  const toggle = vi.fn()
+  const quality = { eligible: true } as Leg['quality']
+  const watched = [
+    { ...legs[0], quality, signal: 'both' as const, price_edge: 3, recent: { hits: 12, games: 20 } },
+    { ...legs[2], quality, signal: 'price' as const, price_edge: 8 },
+    { ...legs[4], quality, chance_pct: 65, average: { last10: 24.6, season: 25.1 } },
+    { ...leg(12, 'Injury listing', 3, 'MEM', 'points', 'Over', 9.5), chance_pct: 95,
+      quality: { ...quality, injury: 'QUESTIONABLE' } as Leg['quality'] },
+  ]
+  const { rerender } = render(<GameProps game={priced} legs={watched} selected={[]} toggle={toggle} kalshi={false} />)
+  const featured = screen.getByRole('region', { name: 'Featured props' })
+  expect(screen.queryByRole('heading', { name: 'All player props' })).toBeNull()
+  expect(within(featured).getAllByRole('listitem')).toHaveLength(2)
+  expect(within(featured).getByText('Model and price agree')).toBeTruthy()
+  expect(within(featured).getByText('Hit in 12 of last 20')).toBeTruthy()
+  expect(within(featured).getByText('65% estimated to hit')).toBeTruthy()
+  expect(within(featured).getByText('Last 10 avg 24.6 · Season avg 25.1')).toBeTruthy()
+  expect(within(featured).queryByText('Injury listing')).toBeNull()
+  const add = within(featured).getByRole('button', { name: 'Add Coby White Over 17.5 points' })
+  fireEvent.click(add)
+  expect(toggle).toHaveBeenCalledWith(1)
+  rerender(<GameProps game={{ ...priced, started: true }} legs={watched} selected={[1]} toggle={toggle} kalshi={false} />)
+  expect(screen.queryByRole('region', { name: 'Featured props' })).toBeNull()
+  expect(screen.getByRole('link', { name: 'See scores on Live' }).getAttribute('href')).toBe('#/live')
+})
+
+it("marks the model's tracked picks on their prices and can filter to players with picks", () => {
   const picked = legs.map((l) => (l.id === 6 ? { ...l, pick: true, projection: 21.3 } : l))
   render(<GameProps game={game} legs={[...picked, ...rungs.map((r) => (r.id === 9 ? { ...r, pick: true } : r))]}
     selected={[]} toggle={vi.fn()} kalshi={false} />)
-  expect(screen.getByText(/2 picks/)).toBeTruthy()
-  expect(screen.getByRole('radio', { name: 'Points · ★2' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'At least Ja Morant 25+ Points, model pick' })).toBeTruthy()
-  expect(screen.getByText('★ Model pick: 25+')).toBeTruthy()
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Starred only' }))
-  fireEvent.click(screen.getByRole('radio', { name: 'Over / Under · ★1' }))
+  openProps()
   expect(screen.getByRole('button', { name: 'Under Ja Morant 24.5 Points, model pick' })).toBeTruthy()
-  expect(screen.getByText('★ Model pick: Under 24.5')).toBeTruthy()
+  fireEvent.click(screen.getByLabelText('More props for Ja Morant'))
+  expect(screen.getByRole('button', { name: 'At least Ja Morant 25+ Points, model pick' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'Starred picks' }))
+  expect(screen.getByRole('button', { name: 'Under Ja Morant 24.5 Points, model pick' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'At least Ja Morant 20+ Points' })).toBeNull()
+  expect(screen.getByText('★ Model pick')).toBeTruthy()
   expect(screen.getByText('21.3')).toBeTruthy()                         // the model's number on the row
   expect(screen.queryByText('Coby White')).toBeNull()
 })
 
-it('says so when the model made no picks in a game', () => {
+it('lets users find a player by name and explains an empty starred submenu', () => {
   render(<GameProps game={game} legs={legs} selected={[]} toggle={vi.fn()} kalshi={false} />)
-  expect(screen.getByText(/No starred picks in this game/)).toBeTruthy()
-  expect(screen.queryByRole('checkbox', { name: 'Starred only' })).toBeNull()
+  openProps()
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a player in this game' }), { target: { value: 'morant' } })
+  expect(screen.getByRole('article', { name: 'Ja Morant' })).toBeTruthy()
+  expect(screen.queryByRole('article', { name: 'Coby White' })).toBeNull()
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a player in this game' }), { target: { value: '' } })
+  fireEvent.click(screen.getByRole('radio', { name: 'Starred picks' }))
+  expect(screen.getByText('No starred picks for this game.')).toBeTruthy()
 })
 
 it("counts each game's model picks on its card", () => {
@@ -141,12 +183,29 @@ it("counts each game's model picks on its card", () => {
   expect(screen.getByRole('button', { name: /3 picks$/ }).textContent).toContain('★ 3 picks')
 })
 
-it('counts several picked rungs of one ladder as one pick and shows their range', () => {
+it('keeps each starred milestone accessible from the player card', () => {
   const ladder = rungs.map((r) => ({ ...r, pick: r.id !== 7 }))      // 25+ and 30+
   render(<GameProps game={game} legs={[...legs, ...ladder]} selected={[]} toggle={vi.fn()} kalshi={false} />)
-  expect(screen.getByText(/★ 1 pick$/)).toBeTruthy()
-  fireEvent.click(screen.getByRole('radio', { name: 'Points X+ · ★1' }))
-  expect(screen.getByText('★ Model pick: 25+ to 30+')).toBeTruthy()
+  openProps()
+  fireEvent.click(screen.getByRole('radio', { name: 'Starred picks' }))
+  fireEvent.click(screen.getByLabelText('More props for Ja Morant'))
+  expect(screen.getByRole('button', { name: 'At least Ja Morant 25+ Points, model pick' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'At least Ja Morant 30+ Points, model pick' })).toBeTruthy()
+})
+
+it('opens milestone prices directly and preserves the chosen props submenu', () => {
+  render(<GameProps game={game} legs={[...legs, ...rungs]} selected={[]} toggle={vi.fn()} kalshi={false}
+    breakdown={<p>Team stats sample</p>} simulation={<p>Simulation sample</p>} />)
+  openProps()
+  fireEvent.click(screen.getByRole('radio', { name: 'Milestones' }))
+  expect(screen.getAllByRole('button', { name: /^At least Ja Morant/ })).toHaveLength(3)
+  expect(screen.queryByRole('article', { name: 'Coby White' })).toBeNull()
+  fireEvent.click(screen.getByRole('radio', { name: 'Game breakdown' }))
+  expect(screen.getByText('Team stats sample')).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'Simulation' }))
+  expect(screen.getByText('Simulation sample')).toBeTruthy()
+  openProps()
+  expect(screen.getByRole('radio', { name: 'Milestones', checked: true })).toBeTruthy()
 })
 
 it("locks a started game's pregame prices but lets a leg already on the slip come off", () => {
@@ -165,8 +224,9 @@ it("names the model behind a pick and when the page's prices were recorded", () 
     ...(l.id === 3 ? { pick: true, projection_model: 'Recent average' } : {}) }))
   render(<GameProps game={game} legs={priced} selected={[]} toggle={vi.fn()} kalshi={false} />)
   expect(screen.getByText(/prices recorded/)).toBeTruthy()
-  fireEvent.click(screen.getByRole('radio', { name: '3PM · ★1' }))
-  expect(screen.getByText('★ Recent average pick: Over 1.5')).toBeTruthy()
+  openProps()
+  fireEvent.click(screen.getByLabelText('More props for Coby White'))
+  expect(screen.getByText('★ Recent average pick')).toBeTruthy()
 })
 
 it('shows a started game on its card and says so', () => {

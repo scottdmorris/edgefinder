@@ -41,6 +41,18 @@ def test_a_moneyline_missing_a_side_is_skipped():
     assert nba_moneylines.parse({"bookmakers": None}) == []
 
 
+def test_kalshi_game_winners_are_archived_and_selected_without_mixing_sources(tmp_path):
+    path = tmp_path / "ml.csv"
+    books = [*GAME["bookmakers"], {"key": "kalshi", "markets": [
+        h2h(-149, 131) | {"suspended_at": "2026-11-23T03:00:00Z"}, h2h(-125, 115)]}]
+    nba_moneylines.archive([GAME | {"bookmakers": books}], [(EVENT, "early")], "2026-11-23T15:00:00Z", path)
+    frame = nba_moneylines.load(path)
+    result = nba_moneylines.latest(frame, "kalshi")["oa1"]
+    assert (result["book"], result["away_odds"], result["home_odds"]) == ("kalshi", -125, 115)
+    assert result["away_pct"] + result["home_pct"] == pytest.approx(100)
+    assert nba_moneylines.latest(frame, "draftkings")["oa1"]["away_odds"] == -145
+
+
 def test_win_chances_have_the_vig_removed_and_sum_to_100():
     away, home = nba_moneylines.win_pcts(-150, 128)
     assert away == pytest.approx(57.8, abs=0.05) and home == pytest.approx(42.2, abs=0.05)
@@ -71,7 +83,7 @@ def test_the_latest_price_of_the_chosen_book_wins_and_other_books_fill_in(tmp_pa
     assert fanduel["away_pct"] + fanduel["home_pct"] == pytest.approx(100.0)
     assert fanduel["as_of"] == "2026-11-23T23:00:00+00:00"
     assert nba_moneylines.latest(frame, "draftkings")["oa1"]["away_odds"] == -145
-    assert nba_moneylines.latest(frame, "kalshi")["oa1"]["book"] == "fanduel"   # no Kalshi moneyline
+    assert nba_moneylines.latest(frame, "kalshi")["oa1"]["book"] == "fanduel"   # no archived Kalshi quote
     assert nba_moneylines.latest(nba_moneylines.load(tmp_path / "missing.csv"), "fanduel") == {}
 
 
@@ -87,6 +99,8 @@ def test_the_bulk_request_asks_for_moneylines_without_a_second_call(monkeypatch)
     propline.fetch_slate(get=lambda url, **kw: calls.append(kw) or Response())
     assert len(calls) == 1
     assert {"h2h", "spreads", "totals"} <= set(calls[0]["params"]["markets"].split(","))
+    propline.fetch_slate(get=lambda url, **kw: calls.append(kw) or Response(), in_play=True)
+    assert set(calls[-1]["params"]["bookmakers"].split(",")) == {"fanduel", "draftkings", "kalshi"}
 
 
 def _script():

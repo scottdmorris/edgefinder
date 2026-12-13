@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useState } from 'react'
+import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from './lib/api'
 import { useLiveGames } from './lib/live'
@@ -43,6 +43,8 @@ const SCREENS = [
   { id: 'players', label: 'Players', tab: false },
 ] as const
 type ScreenId = (typeof SCREENS)[number]['id']
+type Theme = 'system' | 'light' | 'dark'
+const THEME_KEY = 'bk:theme'
 const LIVE_CHECK_MS = 60_000
 // old links: last night's results now open Record, the picks list Parlay
 const MOVED: Record<string, ScreenId> = { review: 'record', picks: 'parlay' }
@@ -52,27 +54,60 @@ function current(): ScreenId {
   return (SCREENS.find((s) => s.id === id)?.id ?? MOVED[id] ?? 'parlay') as ScreenId
 }
 
+function loadTheme(): Theme {
+  try {
+    const stored = localStorage.getItem(THEME_KEY)
+    if (stored === 'light' || stored === 'dark') return stored
+  } catch { /* Theme still follows the device when storage is blocked. */ }
+  return 'system'
+}
+
 export default function App() {
   const [screen, setScreen] = useState<ScreenId>(current)
+  const [theme, setTheme] = useState<Theme>(loadTheme)
+  const main = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme
+    try { localStorage.setItem(THEME_KEY, theme) } catch { /* Theme still works for this session. */ }
+    const system = theme === 'system' ? window.matchMedia?.('(prefers-color-scheme: dark)') : undefined
+    const updateBrowserColor = () => {
+      const dark = theme === 'dark' || (theme === 'system' && system?.matches)
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#070a10' : '#f2f5fa')
+    }
+    updateBrowserColor()
+    system?.addEventListener?.('change', updateBrowserColor)
+    return () => system?.removeEventListener?.('change', updateBrowserColor)
+  }, [theme])
   const health = usePoll(api.health, LIVE_CHECK_MS, 'health').data
   const games = useLiveGames(screen === 'live' ? 10_000 : LIVE_CHECK_MS)
   const live = games.data?.filter((g) => g.state === 'live').length ?? 0
 
   useEffect(() => {
-    const onHash = () => { setScreen(current()); window.scrollTo(0, 0) }
+    const onHash = () => {
+      const next = current()
+      if (screen !== 'parlay' || next !== 'parlay') window.scrollTo(0, 0)
+      setScreen(next)
+    }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
-  }, [])
+  }, [screen])
 
   useEffect(() => {
     document.title = `${SCREENS.find((s) => s.id === screen)?.label} · Ball Knowledge`
   }, [screen])
 
   return (
-    <div className="mx-auto max-w-6xl px-4 pb-28 pt-4 sm:px-6">
+    <div className="mx-auto max-w-6xl px-4 pb-28 pt-4 sm:px-6 lg:max-w-none xl:px-8 2xl:px-10">
+      <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-button focus:px-4 focus:py-3 focus:font-bold focus:text-button-text"
+        onClick={event => { event.preventDefault(); main.current?.focus(); main.current?.scrollIntoView?.() }}>
+        Skip to main content
+      </a>
       <header className="flex items-center justify-between gap-3">
         <a href="#/parlay" className="flex items-center gap-2.5">
-          <img src="/logo-mark.svg?v=court-vision-1" alt="" className="brand-mark size-10" />
+          <span className="grid size-10 shrink-0 place-items-center">
+            <img src="/logo-mark.svg?v=court-vision-1" alt="" className="brand-mark brand-mark-dark size-10" />
+            <img src="/logo-mark-light.svg" alt="" className="brand-mark brand-mark-light size-10" />
+          </span>
           <span className="text-xl font-black tracking-tight sm:text-2xl">Ball Knowledge</span>
         </a>
         <div className="flex items-center gap-2">
@@ -90,26 +125,38 @@ export default function App() {
         </div>
       </header>
 
+
       {health && health.snapshot.level !== 'ok' && (
         <div className="mt-3 rounded-2xl border border-warn/40 bg-warn/5 px-4 py-2.5 text-sm text-warn sm:hidden">{health.snapshot.text}</div>
       )}
 
-      <nav className="no-scrollbar -mx-4 mt-4 mb-6 overflow-x-auto px-4 sm:mx-0 sm:px-0" aria-label="Sections">
+      <div className="mt-4 mb-6 flex flex-wrap items-center justify-between gap-2">
+      <nav aria-label="Sections">
         <div className="inline-flex gap-1 rounded-full border border-line bg-raised p-1">
           {SCREENS.filter((s) => s.tab).map((s) => (
             <a key={s.id} href={`#/${s.id}`} aria-current={screen === s.id ? 'page' : undefined}
-              className={`whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-bold transition-colors sm:px-4 ${
+              className={`inline-flex min-h-11 items-center whitespace-nowrap rounded-full px-3 py-2 text-sm font-bold transition-colors sm:px-4 ${
                 screen === s.id ? 'bg-button text-button-text' : 'text-muted hover:text-text'}`}>
               {s.label}
             </a>
           ))}
         </div>
       </nav>
+      <label className="flex items-center gap-2 text-xs font-semibold text-muted">
+        <span className="sr-only sm:not-sr-only">Color theme</span>
+        <select value={theme} onChange={event => setTheme(event.target.value as Theme)}
+          className="min-h-11 rounded-lg border border-line-strong bg-raised px-2 text-sm text-text">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      </div>
 
-      <main>
+      <main id="main-content" ref={main} tabIndex={-1}>
         <ScreenBoundary key={screen}>
           <Suspense fallback={<p role="status" className="py-8 text-muted">Loading {SCREENS.find((s) => s.id === screen)?.label}…</p>}>
-            {screen === 'parlay' && <Parlay />}
+            {screen === 'parlay' && <Parlay operatorControls={!!health && !health.public_preview} />}
             {screen === 'live' && <Live />}
             {screen === 'players' && <Players />}
             {screen === 'record' && <Record />}
@@ -123,8 +170,8 @@ export default function App() {
           stake money you can't afford to lose. Problem gambling help: 1-800-GAMBLER.
         </p>
         <p className="mt-2">
-          Player and game data from NBA.com, prices from FanDuel and DraftKings (via The Odds API), and Kalshi. ·{' '}
-          <a href="/api/docs" className="underline hover:text-text">API</a>
+          Player and game data from NBA.com. Prices from FanDuel and DraftKings via The Odds API and PropLine, and from Kalshi.
+          {health && !health.public_preview && <> · <a href="/api/docs" className="underline hover:text-text">API</a></>}
         </p>
       </footer>
     </div>

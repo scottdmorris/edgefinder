@@ -86,8 +86,8 @@ to read.)
 - **Big payouts take many legs.** Steady legs near 93 cents pay little each. An 18-leg stack
   paid about 4 times the stake when it hit, about one night in five.
 
-So the Steady stack is offered as the slip people build by hand, made faster and labelled
-with what it costs, at 3, 5, 8, 10 and 15 legs. It is not offered as an edge.
+Steady stack is available under Paper experiments at 3, 5, 8, and 10 legs.
+The 15-leg results are included above as part of the backtest.
 
 ## Does leaving out short games help?
 

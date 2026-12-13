@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <mask id="court-seams">
+      <rect width="128" height="128" fill="white"/>
+      <g fill="none" stroke="black" stroke-width="4">
+        <path d="M64 38v52M38 64h52M44 43c22 10 22 32 0 42M84 43c-22 10-22 32 0 42"/>
+      </g>
+    </mask>
+  </defs>
+  <path fill="#1769A8" d="M4 64C23 36 43 23 64 23s41 13 60 41C101 45 81 35 64 35S27 45 4 64Z"/>
+  <path fill="#1769A8" d="m4 64 15-8c14 22 29 35 45 35s31-13 45-35l15 8c-19 28-39 41-60 41S23 92 4 64Z"/>
+  <circle cx="64" cy="64" r="25" fill="#193B5C" mask="url(#court-seams)"/>
+</svg>

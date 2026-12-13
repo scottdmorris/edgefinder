@@ -65,6 +65,24 @@ def test_first_experiment_offer_of_the_day_cannot_be_replaced_by_later_prices():
         assert db.execute("SELECT offer FROM experiment").fetchone()[0] == first
 
 
+def test_trial_only_slip_is_counted_once_it_is_shown():
+    trial = offer(model="context-v2", book="fanduel", style="Higher hit rate")
+    for index, leg in enumerate(trial["legs"]):
+        leg.update(event_id=f"e{index}", evidence={"eligible": True})
+    first = sr.archive(trial, NOW, experiment=True, trial_only=True)
+    assert first is not None
+    assert sr.archive(trial | {"payout": 2.5}, NOW, experiment=True, trial_only=True) is None
+    assert sr.archive(offer(), NOW, trial_only=True) is None
+    assert sr.summary()["offered"]["offered"] == 0
+    assert sr.summary()["experiment"]["offered"] == 1
+    assert sr.archive(trial, NOW + dt.timedelta(minutes=1), experiment=True) == first
+    assert sr.summary()["offered"]["offered"] == 1
+    [entry] = sr.trial_offers(trial["day"])
+    assert entry["payload"]["recorded_at"] == NOW.isoformat()
+    with sr.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM offers").fetchone()[0] == 1
+
+
 def test_protocol_change_blocks_new_trial_entries_but_not_reading_or_grading(monkeypatch):
     trial = offer(model="context-v2", book="fanduel", style="Higher hit rate")
     for index, leg in enumerate(trial["legs"]):
@@ -100,7 +118,7 @@ def test_steady_stack_trials_take_one_stack_per_book_size_and_day():
     stale = trial | {"legs": [dict(leg, evidence={"eligible": False}) for leg in trial["legs"]]}
     assert sr.archive(stale, NOW, experiment=spec["id"]) is None
     steady = {row["id"]: row for row in sr.summary()["steady"]}
-    assert steady[spec["id"]]["offered"] == 1 and steady["steady-fanduel-3-v4"]["offered"] == 0
+    assert steady[spec["id"]]["offered"] == 1 and steady["steady-fanduel-3-v5"]["offered"] == 0
 
 
 # ---- the trial lock covers the rules only --------------------------------------------------------
@@ -126,6 +144,19 @@ def test_the_fingerprint_covers_every_listed_rule_and_is_stable():
     assert "api.service.slip_pool" in first and "betting/correlated.py" in first
     assert len(first) == sum(map(len, sr.RULE_FUNCTIONS.values())) + sum(
         map(len, sr.RULE_CONSTANTS.values())) + len(sr.RULE_FILES)
+
+
+def test_a_lock_taken_on_older_rules_is_refused_and_never_rewritten():
+    old_rules = sr.rules_fingerprint()
+    del old_rules["api.service._value_slips"]                 # what an older version covered
+    spec = sr.EXPERIMENT
+    stored = json.dumps(spec | {"rules_sha256": old_rules})
+    with sr.connect() as db:
+        db.execute("INSERT INTO protocol VALUES (?, ?)", (spec["id"], stored))
+    with sr.connect() as db, pytest.raises(ValueError, match="rules changed"):
+        sr.freeze_protocol(db, spec)
+    with sr.connect() as db:
+        assert db.execute("SELECT payload FROM protocol WHERE id=?", (spec["id"],)).fetchone()[0] == stored
 
 
 def test_a_legacy_lock_moves_only_when_its_file_hashes_match():

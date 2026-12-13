@@ -1,20 +1,30 @@
 // Live: every game at a glance, your slip bet by bet, tonight's suggested slips, and the chosen
 // game in full.
 // Everything refreshes every 10 seconds from NBA's own live feed while the page is open.
-import { useState } from 'react'
-import { api, type GameCard, type Side, type Tracked, type TrackedLeg } from '../lib/api'
+import { useRef, useState } from 'react'
+import { api, type GameCard, type GameDetail, type Side, type Tracked, type TrackedLeg } from '../lib/api'
 import { shortStatus } from '../lib/format'
 import { usePoll, usePrevious } from '../lib/poll'
 import { useLiveGames } from '../lib/live'
 import { savedSlip } from '../lib/slip'
-import { Empty, Photo } from '../components/ui'
-import { GameCenter } from '../components/GameCenter'
+import { Empty, Photo, Pills } from '../components/ui'
+import { Box, GameCenter } from '../components/GameCenter'
 import { LiveCourt } from '../components/LiveCourt'
+import { InPlayProps, LiveMoneylines } from '../components/LiveMarkets'
+import { GamePlayerProps, PropViewMenu, type PropView } from '../components/GamePlayerProps'
+import { loadPrices } from '../lib/prefs'
+import { withStars } from '../lib/signals'
 import { Freshness } from '../components/Freshness'
 import { SuggestedTracker } from '../components/SuggestedTracker'
 
 const REFRESH_MS = 10_000
 const SUGGESTED_MS = 20_000     // several slips at once: a little slower than your own
+const MARKETS_MS = 60_000
+const VIEWS = [{ id: 'court', label: 'On court' }, { id: 'box', label: 'Box score' },
+  { id: 'props', label: 'Player props' }]
+const COURT_VIEWS = [{ id: 'lineups', label: 'Lineups' }, { id: 'plays', label: 'Recent plays' }]
+const LIVE_PROP_VIEWS = [{ id: 'all', label: 'All players' }, { id: 'court', label: 'On court' }]
+const STAT_VIEWS = [{ id: 'stats', label: 'Team stats' }, { id: 'shots', label: 'Shot chart' }] as const
 
 export function Live() {
   const games = useLiveGames(REFRESH_MS)
@@ -86,54 +96,181 @@ export function Overview({ games, chosen, onChoose, legs }: {
 }
 
 function Game({ id, card, legs = [] }: { id: string; card: GameCard; legs?: TrackedLeg[] }) {
-  // details only matter once a game is on; a finished one is fetched once and kept
   const started = card.state !== 'upcoming'
-  const detail = usePoll(() => api.game(id), card.state === 'live' ? REFRESH_MS : 3_600_000, `${id}:${started}`)
-  const shown = detail.data ?? { ...card, detail: null }
+  const detail = usePoll(() => api.game(id), card.state === 'live' ? REFRESH_MS : 3_600_000, `${id}:${card.state}`)
+  const markets = usePoll(() => api.gameMarkets(id), MARKETS_MS, `${id}:${card.state}`)
+  const shown = { ...detail.data, ...card, detail: detail.data?.detail ?? null }
+  const [view, setView] = useState<string | null>(null)
+  const [court, setCourt] = useState('lineups')
+  const [propView, setPropView] = useState('all')
+  const [stats, setStats] = useState<'stats' | 'shots'>('stats')
+  const tab = view ?? (card.state === 'live' ? 'court' : started ? 'box' : 'props')
+  const [preferredBook] = useState(() => loadPrices().book)
+  const [selectedBook, setBook] = useState<string>()
+  const info = useRef<HTMLElement>(null)
+  const books = markets.data?.books ?? []
+  const marketTime = markets.data?.checked_at
+  const lastReceipt = Math.max(markets.receivedAt ?? 0, detail.receivedAt ?? 0)
+  const checkedAt = !markets.error && marketTime && lastReceipt - Date.parse(marketTime) < 2 * MARKETS_MS
+    ? marketTime : null
+  const moneylineBook = selectedBook ? books.find(b => b.book === selectedBook)
+    : books.find(b => b.book === preferredBook && b.points.length)
+      ?? books.find(b => b.moneyline_open) ?? books.find(b => b.points.length)
+  const source = selectedBook ?? moneylineBook?.book ?? preferredBook ?? 'fanduel'
+  const propBook = selectedBook ? books.find(b => b.book === selectedBook)
+    : books.find(b => b.book === preferredBook && b.props.length) ?? books.find(b => b.props.length)
+  const fullGame = shown.detail ? { ...shown, detail: shown.detail } : null
+  const waitingForDetails = !detail.error && !detail.data
+  const lineupOnly = card.state === 'live' && propView === 'court'
+  const showAllPlays = () => {
+    setView('court')
+    setCourt('plays')
+    info.current?.scrollIntoView?.({ block: 'start' })
+  }
   return (
-    <div className="mt-5">
-      {/* the score stays in view while the rest of the game scrolls under it */}
-      <div className="sticky top-2 z-30"><Hero game={{ ...shown, ...card }} /></div>
-      <MyPlayers legs={legs} />
-      {card.state === 'live' && <div className="mt-2"><Freshness receivedAt={detail.data?.detail_received_at} error={detail.error} label="Game details received" /></div>}
-      {started && (detail.error || (detail.data && !detail.data.detail)) && <p role="alert" className="mt-2 text-sm text-warn">{detail.error ?? 'NBA game details are temporarily unavailable'}. {shown.detail ? 'Showing previous game details.' : 'Retrying automatically.'}</p>}
-      {!started && <p className="mt-3 text-sm text-muted">Tips off at {card.status}. Shots, plays and the box score appear once the game starts.</p>}
-      {started && !detail.data && !detail.error && <div className="mt-5 h-64 animate-pulse rounded-2xl bg-raised" />}
-      {started && detail.error && !detail.data && <p className="mt-3 text-sm text-warn">{detail.error}. Trying again…</p>}
-      {shown.detail && shown.detail.foul_trouble.length > 0 && (
-        <p className="mt-3 text-sm text-warn">
-          Foul trouble: {shown.detail.foul_trouble.map((f) => `${f.name.split(' ').slice(-1)[0]} ${f.fouls} (${f.team})`).join(', ')}
-        </p>
-      )}
-      {shown.detail && <div className="mt-4"><LiveCourt game={{ ...shown, ...card, detail: shown.detail }} /></div>}
-      {shown.detail && <GameCenter game={{ ...shown, detail: shown.detail }} mine={legs.map((leg) => leg.player)} />}
+    <div className="mt-4">
+      <div className="sticky top-2 z-30"><Hero game={shown} /></div>
+      <div className="mt-3 grid items-start gap-3 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="min-w-0 space-y-3">
+          <LiveMoneylines game={shown} book={moneylineBook} books={books} source={source} selectBook={setBook} checkedAt={checkedAt}
+            pending={!markets.data && !markets.error} />
+          <section aria-label="Game stats" className="rounded-2xl border border-line bg-raised px-3 py-3 sm:px-4">
+            <h2 className="text-lg font-black tracking-tight">Game stats</h2>
+            {fullGame ? <>
+              <Pills label="Game stats submenu" options={STAT_VIEWS} value={stats} onChange={setStats} hideLabel underline />
+              <div className="mt-3">
+                {stats === 'shots' && <details className="mb-3 rounded-xl border border-line px-3">
+                  <summary className="cursor-pointer py-3 text-sm font-bold">Court view</summary>
+                  <LiveCourt game={fullGame} />
+                </details>}
+                <GameCenter game={fullGame} mine={legs.map(leg => leg.player)} view={stats} onAllPlays={showAllPlays} />
+              </div>
+            </> : <p className="mt-2 text-sm text-muted">
+              {started ? waitingForDetails ? 'Loading NBA game stats…' : 'NBA game stats are temporarily unavailable.'
+                : 'Game stats appear after tip-off.'}
+            </p>}
+          </section>
+          <MyPlayers legs={legs} />
+        </div>
+        <section ref={info} aria-label="Game information" className="min-w-0 scroll-mt-28 rounded-2xl border border-line bg-raised px-3 py-3 sm:px-4">
+          <Pills label="Game information" value={tab} onChange={setView} options={VIEWS} hideLabel compact />
+          {tab === 'court' && <Pills label="On court submenu" options={COURT_VIEWS} value={court} onChange={setCourt} hideLabel underline />}
+          {tab === 'props' && card.state === 'live' && <Pills label="Live props submenu" options={LIVE_PROP_VIEWS}
+            value={propView} onChange={setPropView} hideLabel underline />}
+          <div className="mt-3">
+            {tab !== 'props' && card.state === 'live' && <Freshness receivedAt={detail.data?.detail_received_at} error={detail.error} label="NBA feed received" />}
+            {tab !== 'props' && started && (detail.error || (detail.data && !detail.data.detail)) &&
+              <p role="alert" className="mb-3 text-sm text-warn">{shown.detail
+                ? 'Showing the last available NBA update.' : 'NBA game details are temporarily unavailable. Retrying automatically.'}</p>}
+            {tab === 'props' ? (checkedAt && propBook?.props.length
+              ? <InPlayProps key={propBook.book} book={propBook} detail={shown.detail} checkedAt={checkedAt} lineupOnly={lineupOnly} />
+              : lineupOnly ? <p className="text-sm text-muted">No current props to match against this lineup.</p>
+              : <PregameProps game={shown} book={selectedBook ?? propBook?.book}
+                pending={!markets.data && !markets.error && card.state === 'live'} />)
+              : !started ? <p className="text-sm text-muted">Game stats appear after tip-off.</p>
+              : !fullGame ? waitingForDetails && <p className="text-sm text-muted">Loading NBA game details…</p>
+              : <>
+                {tab === 'court' && (court === 'lineups' ? <OnCourt game={shown} /> :
+                  <GameCenter game={fullGame} mine={legs.map(leg => leg.player)} view="plays" />)}
+                <section aria-label="Full box score" className={tab === 'court' ? 'mt-5 border-t border-line pt-4' : undefined}>
+                  <h2 className="text-base font-black tracking-tight">Full box score</h2>
+                  <Box game={fullGame} />
+                </section>
+              </>}
+          </div>
+        </section>
+      </div>
     </div>
   )
+}
+
+function OnCourt({ game }: { game: GameDetail }) {
+  const lastPlay = game.detail?.plays[0]
+  if (game.state !== 'live') return <p className="text-sm text-muted">The game has ended. Final player totals are below.</p>
+  return <>
+    {lastPlay && <p className="mb-3 rounded-lg bg-ink/45 px-3 py-2 text-sm">
+      <strong className="mr-2 text-xs text-muted">Last play · {lastPlay.period} {lastPlay.clock}</strong>{lastPlay.text}
+    </p>}
+    <div className="grid gap-2 sm:grid-cols-2">
+      {[game.away, game.home].map(side => {
+        const team = game.detail?.box[side.team]
+        const players = [...(team?.starters ?? []), ...(team?.bench ?? [])].filter(player => player.on_court)
+        return <section key={side.team} aria-label={`${side.team} on court`} className="min-w-0 overflow-hidden rounded-xl border border-line bg-ink/35">
+          <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+            <h3 className="flex items-center gap-2 text-sm font-black"><img src={side.logo} alt="" className="size-6" />{side.team}</h3>
+            <Notes side={side} />
+          </div>
+          {players.length > 0 ? <table className="w-full table-fixed tabular-nums">
+            <thead className="text-[10px] font-semibold uppercase text-muted">
+              <tr>
+                <th scope="col" className="px-2 py-1.5 text-left">On court</th>
+                {['Pts', 'Reb', 'Ast'].map(col => <th key={col} scope="col" className="w-7 text-center">{col}</th>)}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+              {players.map(player => <tr key={player.id}>
+                <th scope="row" className="px-2 py-1.5 text-left text-xs font-semibold">
+                  <div className="flex items-center gap-1.5"><Photo src={player.photo} size={26} />
+                    <span className="min-w-0 leading-tight">{player.Player}</span>
+                  </div>
+                </th>
+                <td className="text-center text-sm font-black">{player.Pts}</td>
+                <td className="text-center text-xs text-muted">{player.Reb}</td>
+                <td className="text-center text-xs text-muted">{player.Ast}</td>
+              </tr>)}
+            </tbody>
+          </table> : <p className="px-3 py-3 text-sm text-muted">NBA hasn’t reported the on-court lineup.</p>}
+        </section>
+      })}
+    </div>
+    {!!game.detail?.foul_trouble.length && <p className="mt-3 text-xs text-warn">
+      Foul trouble · {game.detail.foul_trouble.map(f => `${f.name} (${f.fouls})`).join(', ')}
+    </p>}
+  </>
+}
+
+function PregameProps({ game, book, pending }: { game: GameCard; book?: string; pending: boolean }) {
+  const [prefs] = useState(loadPrices)
+  const [view, setView] = useState<PropView>('all')
+  const date = game.tip ? new Date(game.tip).toLocaleDateString('sv-SE', { timeZone: 'America/New_York' }) : undefined
+  const source = book ?? prefs.book ?? 'fanduel'
+  const board = usePoll(() => api.board({ date, ...prefs, book: source }), MARKETS_MS, `${game.id}:${source}`)
+  const data = !date || board.data?.date === date ? board.data : null
+  const matchup = data?.games.find(g => g.away === game.away.team && g.home === game.home.team)
+  const legs = matchup ? data?.legs.filter(leg => leg.game === matchup.game) ?? [] : []
+  if (pending || (!board.data && !board.error)) return <p className="text-sm text-muted">Loading player props…</p>
+  if (!legs.length) return <p className="text-sm text-muted">{game.state === 'live'
+    ? 'No current player props from this sportsbook.' : 'No player props available for this game.'}</p>
+  return <>
+    <p className="text-xs text-muted">
+      {game.state === 'live' && 'No in-play props from this sportsbook. '}
+      <strong className="text-text">Pregame prices</strong> · {data?.books.find(b => b.id === data.book)?.name}
+    </p>
+    {game.state === 'upcoming' && matchup && <a href={`#/parlay?game=${encodeURIComponent(matchup.game)}`}
+      className="mt-1 inline-flex min-h-10 items-center text-sm font-bold text-accent">Build a paper slip →</a>}
+    <PropViewMenu value={view} onChange={setView} />
+    <GamePlayerProps legs={withStars(legs)} selected={[]} toggle={() => {}} kalshi={data?.book === 'kalshi'} locked xPlusRecord={{}} view={view} />
+  </>
 }
 
 function Hero({ game }: { game: GameCard }) {
   const live = game.state === 'live'
   const started = game.state !== 'upcoming'
   return (
-    <div className="relative overflow-hidden rounded-3xl border border-line px-4 py-3 shadow-2xl sm:px-6"
-      style={{ background: `linear-gradient(110deg, color-mix(in srgb, ${game.away.color} 22%, #000) 0%, #0b0c0e 45%, #0b0c0e 55%, color-mix(in srgb, ${game.home.color} 22%, #000) 100%)` }}>
+    <div className="relative overflow-hidden rounded-2xl border border-line px-3 py-2.5 shadow-xl sm:px-5"
+      style={{ background: `linear-gradient(110deg, color-mix(in srgb, ${game.away.color} 24%, #101724), #101724 42%, #101724 58%, color-mix(in srgb, ${game.home.color} 24%, #101724))` }}>
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4">
         <TeamSide side={game.away} started={started} gameId={game.id} />
         <div className="flex flex-col items-center gap-1">
           <div className={`flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold ${live ? 'bg-bad/15 text-bad' : 'bg-raised text-muted'}`}>
             {live && <span className="live-dot size-1.5 rounded-full bg-bad" />}
+            {live && <span className="uppercase">Live</span>}
             {game.state === 'final' ? 'Final' : shortStatus(game.status)}
           </div>
           {live && game.run && <div key={game.run} className="ticker whitespace-nowrap text-[11px] font-semibold text-muted">{game.run}</div>}
         </div>
         <TeamSide side={game.home} started={started} gameId={game.id} right />
       </div>
-      {started && (
-        <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/10 pt-3">
-          <Notes side={game.away} />
-          <Notes side={game.home} right />
-        </div>
-      )}
     </div>
   )
 }
@@ -144,7 +281,7 @@ function TeamSide({ side, started, gameId, right }: { side: Side; started: boole
   return (
     <div className={`flex min-w-0 items-center gap-2 sm:gap-3 ${right ? 'flex-row-reverse text-right' : ''}`}>
       <img src={side.logo} alt="" className="size-9 shrink-0 sm:size-12" />
-      <div className="min-w-0">
+      <div className={`flex min-w-0 items-baseline gap-2 max-sm:flex-col max-sm:gap-0 ${right ? 'sm:flex-row-reverse' : ''}`}>
         <div className="text-sm font-bold text-text">{side.team}</div>
         {started && <div key={side.score} className={`text-3xl font-black tabular-nums sm:text-4xl ${scored ? 'score-pop' : ''}`}>{side.score}</div>}
       </div>
@@ -194,9 +331,9 @@ function MyPlayer({ leg }: { leg: TrackedLeg }) {
   )
 }
 
-function Notes({ side, right }: { side: Side; right?: boolean }) {
+function Notes({ side }: { side: Side }) {
   return (
-    <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted ${right ? 'justify-end' : ''}`}>
+    <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-[10px] text-muted">
       <span role="img" aria-label={`${side.timeouts} timeouts left`} title="Timeouts left" className="flex gap-0.5">
         {Array.from({ length: 7 }, (_, i) => <span key={i} className={`h-1 w-2 rounded-full ${i < side.timeouts ? 'bg-text' : 'bg-line'}`} />)}
       </span>

@@ -21,6 +21,7 @@ This is a paper experiment. It says where prices disagree, not what to bet.
 
 import math
 
+import numpy as np
 import pandas as pd
 
 from ..betting.odds_math import american_to_decimal, devig_two_way, implied_prob, prob_to_american
@@ -72,21 +73,26 @@ def _fair_over(over, under) -> float:
     return devig_two_way(implied_prob(float(over)), implied_prob(float(under)))[0]
 
 
-def _consensus(others: pd.DataFrame, weights: dict[str, float]) -> float:
-    w = others["book"].map(lambda b: weights.get(b, 1.0)).astype(float)
-    return float((others["fair_over"] * w).sum() / w.sum()) if w.sum() > 0 else math.nan
-
-
 def _flags_for(group: pd.DataFrame, min_edge: float, max_edge: float, min_books: int,
                weights: dict[str, float]) -> list[dict]:
-    two_sided = group[group["fair_over"].notna()]
-    two_sided = two_sided[(two_sided["fair_over"] - two_sided["fair_over"].median()).abs() <= OUTLIER]
+    chances = group["fair_over"].to_numpy()
+    two_sided = chances[~np.isnan(chances)]
+    if not len(two_sided) or len(two_sided) < min_books:
+        return []
+    in_range = np.abs(chances - np.median(two_sided)) <= OUTLIER
+    peer_books = group["book"].to_numpy()[in_range]
+    peer_weights = np.array([weights.get(book, 1.0) for book in peer_books], dtype=float)
+    weighted_chances = chances[in_range] * peer_weights
     out = []
     for row in group.itertuples(index=False):
-        others = two_sided[two_sided["book"] != row.book]
-        if len(others) < min_books:
+        other = peer_books != row.book
+        count = int(other.sum())
+        if count < min_books:
             continue
-        fair_over = _consensus(others, weights)
+        weight = float(np.nansum(peer_weights[other]))
+        if weight <= 0:
+            continue
+        fair_over = float(np.nansum(weighted_chances[other])) / weight
         for side, odds, fair in (("Over", row.over_odds, fair_over),
                                  ("Under", row.under_odds, 1.0 - fair_over)):
             if pd.isna(odds) or pd.isna(fair) or not FAIR_RANGE[0] <= fair <= FAIR_RANGE[1]:
@@ -99,7 +105,7 @@ def _flags_for(group: pd.DataFrame, min_edge: float, max_edge: float, min_books:
                     "player_id": row.player_id, "line": float(row.line), "book": row.book,
                     "side": side, "odds": float(odds), "fair_p": round(fair, 6),
                     "fair_odds": round(prob_to_american(fair)), "edge_pct": round(edge * 100, 2),
-                    "books": len(others)})
+                    "books": count})
     return out
 
 

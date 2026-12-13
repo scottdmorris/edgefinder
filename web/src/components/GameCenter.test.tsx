@@ -18,7 +18,7 @@ const game = {
 } as GameDetail & { detail: NonNullable<GameDetail['detail']> }
 
 it('shows the latest plays on a live game and marks the ones by your players', () => {
-  render(<GameCenter game={game} mine={['Paolo Banchero']} />)
+  render(<GameCenter game={game} mine={['Paolo Banchero']} view="stats" />)
   expect(screen.getByText('Latest plays')).toBeTruthy()
   expect(screen.getByText('Banchero makes driving layup').className).toContain('text-accent')
   expect(screen.getByText('Sexton misses 3-pointer').className).not.toContain('text-accent')

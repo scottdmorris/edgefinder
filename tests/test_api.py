@@ -81,6 +81,7 @@ def client(monkeypatch):
     monkeypatch.setattr(service, "load_ledger", _ledger)
     monkeypatch.setattr(service, "load_alt", _alt)
     monkeypatch.setattr(service, "load_games", pd.DataFrame)
+    monkeypatch.setattr(service, "nba_slate", lambda date: {})
     monkeypatch.setattr(job_health, "load", lambda: {})
     # the record's tamper log and gap log are real files: keep the tests away from them
     monkeypatch.setattr(record_api, "chain", lambda: {"started": False})
@@ -95,10 +96,157 @@ def test_health_reports_both_jobs(client):
     assert {"level", "text"} <= set(body["snapshot"])
 
 
+def test_public_preview_blocks_operator_actions_and_keeps_slip_calculations(client, monkeypatch):
+    monkeypatch.setattr(api_app.app.state, "public_preview", True)
+    def unexpected(*args):
+        pytest.fail("Public visitor reached an operator action")
+
+    monkeypatch.setattr(service, "refresh_prices", unexpected)
+    monkeypatch.setattr(service, "record_offer", unexpected)
+    for path in ("/api/ideas/offer", "/api/refresh"):
+        assert client.post(path, json={}).status_code == 403
+    for path in ("/api/openapi.json", "/api/docs"):
+        assert client.get(path).status_code == 404
+    result = client.get("/api/health")
+    assert result.json()["public_preview"] is True
+    assert "frame-ancestors 'none'" in result.headers["Content-Security-Policy"]
+    assert result.headers["X-Content-Type-Options"] == "nosniff"
+    assert client.get("/api/health", params={"query": "x" * 1024}).status_code == 414
+    monkeypatch.setattr(service, "price_slip", lambda *args: {"legs": len(args[3])})
+    assert client.post("/api/slip", json={"legs": [1, 2]}).json() == {"legs": 2}
+    assert client.post("/api/slip", data={"legs": "1"}).status_code == 415
+    too_large = client.post("/api/slip", json={"model": "x" * (16 * 1024)})
+    assert too_large.status_code == 413
+
+
+def test_public_preview_does_not_send_paper_offer_keys(client, monkeypatch):
+    monkeypatch.setattr(api_app.app.state, "public_preview", True)
+    ideas = [{"legs": [1, 2], "offer_key": "paper-trial-key"}]
+    monkeypatch.setattr(service, "ideas", lambda *args: ideas)
+    monkeypatch.setattr(service, "opening_ideas", lambda *args: {"ideas": ideas, "legs": []})
+    params = {"style": "Higher hit rate"}
+    assert client.get("/api/ideas", params=params).json()[0]["offer_key"] is None
+    assert client.get("/api/ideas/opening", params=params).json()["ideas"][0]["offer_key"] is None
+    assert ideas[0]["offer_key"] == "paper-trial-key"
+
+
 def test_days_lists_each_game_day_with_a_label(client):
     days = client.get("/api/days").json()
     assert [d["date"] for d in days] == [DAY]
     assert days[0]["label"]
+
+
+def test_slip_handoff_preserves_exact_side_and_skips_nonmatching_lines(client, monkeypatch):
+    from edgefinder.api import slip_handoff
+
+    rows = pd.DataFrame([
+        {"Player": "Jaylen Brown", "Side": "Under", "line": 24.5},
+        {"Player": "Jaylen Brown", "Side": "Under", "line": 25.0},
+        {"Player": "Jaylen Brown", "Side": "25+", "line": 24.5},
+    ], index=[1, 2, 3]).assign(stat_key="points", away_abbr="MIL", home_abbr="BOS", event_id="e1")
+    monkeypatch.setattr(service, "candidates", lambda *args: (rows, {"date": DAY}))
+    monkeypatch.setattr(service, "_tips", lambda: {"e1": GAMES[0]["commence_time"]})
+    monkeypatch.setattr(slip_handoff, "_markets", lambda series: [
+        {"player": "Jaylen Brown", "away": "MIL", "home": "BOS", "game_date": DAY, "threshold": 25,
+         "ticker": "KXNBAPTS-26NOV04MILBOS-BOSJBROWN7-25"},
+    ])
+    payload = {"date": DAY, "legs": [1, 2, 3]}
+    response = client.post("/api/slip/handoff/kalshi", json=payload)
+    assert response.status_code == 200
+    kalshi = response.json()["markets"]
+    assert set(kalshi) == {"1", "3"}
+    assert (kalshi["1"]["outcome"], kalshi["3"]["outcome"]) == ("No", "Yes")
+    assert "marketTicker=KXNBAPTS-26NOV04MILBOS-BOSJBROWN7-25" in kalshi["1"]["url"]
+
+    def market(line_type, name, point, market_id, selection):
+        return {"key": "player_points", "line_type": line_type, "outcomes": [
+            {"description": "Jaylen Brown", "name": name, "point": point,
+             "book_market_id": market_id, "book_outcome_id": selection}]}
+
+    listing = {"away_team": GAMES[0]["away"], "home_team": GAMES[0]["home"],
+               "commence_time": GAMES[0]["commence_time"], "bookmakers": [{"key": "fanduel", "markets": [
+                   market("main", "Under", 24.5, "42.123", "717.100:111"),
+                   market("milestone", "25+ Points", None, "42.234", "717.200:222"),
+               ]}]}
+    monkeypatch.setattr(slip_handoff, "_fanduel_slate", lambda: [listing])
+    fanduel = client.post("/api/slip/handoff/fanduel", json=payload).json()
+    assert set(fanduel["markets"]) == {"1", "3"}
+    assert fanduel["slip_url"] is None
+    complete = client.post("/api/slip/handoff/fanduel", json=payload | {"legs": [3, 1]}).json()
+    assert "marketId%5B0%5D=42.234&selectionId%5B0%5D=222" in complete["slip_url"]
+    assert "marketId%5B1%5D=42.123&selectionId%5B1%5D=111" in complete["slip_url"]
+
+
+def test_private_kalshi_combo_only_creates_and_verifies_all_selected_legs(client, monkeypatch, tmp_path):
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from edgefinder.api import kalshi_combo
+
+    key = Ed25519PrivateKey.generate()
+    key_path = tmp_path / "test.pem"
+    key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                           serialization.NoEncryption()))
+    monkeypatch.setenv("KALSHI_API_KEY_ID", "test-key")
+    monkeypatch.setenv("KALSHI_PRIVATE_KEY_PATH", str(key_path))
+    native = {
+        11: {"ticker": "KXNBAPTS-26NOV04MILBOS-BOSJBROWN7-25", "event_ticker": "KXNBAPTS-26NOV04MILBOS", "outcome": "Yes"},
+        12: {"ticker": "KXNBAREB-26NOV04CHINYK-NYKJBRUNSON11-4", "event_ticker": "KXNBAREB-26NOV04CHINYK", "outcome": "No"},
+    }
+    monkeypatch.setattr(api_app.slip_handoff, "resolve", lambda *args: {"markets": native.copy(), "partial": False})
+    expected = [{"event_ticker": row["event_ticker"], "market_ticker": row["ticker"], "side": row["outcome"].lower()}
+                for row in native.values()]
+    event = "KXMVESPORTSMULTIGAMEEXTENDED-S2026ABCD"
+    ticker = event + "-ABCDE"
+    response_legs = list(reversed(expected))
+    calls = []
+
+    class Response:
+        status_code = 200
+
+        def json(self):
+            return {"market_ticker": ticker, "event_ticker": event, "market": {
+                "ticker": ticker, "event_ticker": event, "allowed_leg_misses": 0, "mve_selected_legs": response_legs}}
+
+    def post(url, *, headers, json, timeout, allow_redirects):
+        calls.append(url)
+        assert url == kalshi_combo.HOST + kalshi_combo.PATH and allow_redirects is False
+        assert json == {"selected_markets": expected, "with_market_payload": True}
+        message = f'{headers["KALSHI-ACCESS-TIMESTAMP"]}POST{kalshi_combo.PATH}'.encode()
+        key.public_key().verify(base64.b64decode(headers["KALSHI-ACCESS-SIGNATURE"]), message)
+        return Response()
+
+    monkeypatch.setattr(kalshi_combo.requests, "post", post)
+    local = TestClient(api_app.app, base_url="http://localhost:8000", client=("127.0.0.1", 50000))
+    route = "/api/slip/kalshi-combo"
+    payload = {"date": DAY, "legs": [11, 12]}
+    origin = {"Origin": "http://localhost:8000"}
+    assert local.post(route, json=payload).status_code == 403
+    assert local.post(route, json=payload, headers={"Origin": "https://elsewhere.test"}).status_code == 403
+    assert local.post(route, json=payload, headers=origin | {"X-Forwarded-For": "127.0.0.1"}).status_code == 403
+    monkeypatch.setattr(api_app.app.state, "public_preview", True)
+    assert local.post(route, json=payload, headers=origin).status_code == 403
+    monkeypatch.setattr(api_app.app.state, "public_preview", False)
+    assert local.post(route, json=payload | {"legs": [11, 11]}, headers=origin).status_code == 422
+    assert calls == []
+
+    response = local.post(route, json=payload, headers=origin)
+    assert response.status_code == 200
+    assert response.json() == {"ticker": ticker, "legs": 2,
+                               "url": f"https://kalshi.com/markets/kx/test/{event.lower()}?marketTicker={ticker}"}
+    assert local.post(route, json=payload, headers=origin).json() == response.json()
+    assert len(calls) == 1
+
+    service.clear_cache()
+    response_legs[0] = response_legs[0] | {"side": "yes"}
+    mismatch = local.post(route, json=payload, headers=origin)
+    assert mismatch.status_code == 502 and "url" not in mismatch.json()
+
+    native.pop(12)
+    assert local.post(route, json=payload, headers=origin).status_code == 422
+    assert len(calls) == 2
 
 
 def test_prop_history_uses_exact_line_and_only_games_before_slate(client, monkeypatch):
@@ -143,6 +291,34 @@ def test_board_defaults_to_the_latest_day_and_lists_every_leg(client):
     assert board["default_style"] in board["styles"]
 
 
+def test_opening_slate_has_the_same_matchups_without_waiting_for_prop_evidence(client, monkeypatch):
+    full = client.get("/api/board").json()
+    fast = client.get("/api/board", params={"include_extras": False}).json()
+    assert fast["legs"] == full["legs"]
+    assert fast["x_plus_record"] == full["x_plus_record"]
+    assert {"gaps", "steady", "signal_record"} <= full.keys()
+    assert not ({"gaps", "steady", "signal_record"} & fast.keys())
+
+    def no_enrichment(*args, **kwargs):
+        pytest.fail("The opening slate should not wait for prop evidence")
+
+    monkeypatch.setattr(service, "candidates", no_enrichment)
+    early = client.get("/api/board/slate")
+    assert early.status_code == 200
+    assert "legs" not in early.json()
+    for key in ("date", "days", "book", "books", "model", "models", "games"):
+        assert early.json()[key] == full[key]
+
+
+def test_board_minutes_rank_uses_last_ten_games_before_slate(client, monkeypatch):
+    dates = list(pd.date_range(end="2026-11-03", periods=11)) + [pd.Timestamp(DAY), pd.Timestamp("2026-11-05")]
+    games = pd.DataFrame({"player_id": 1, "game_date": dates, "season": "2026-27", "pts": 25,
+                          "minutes": [10] + [32] * 10 + [45, 46]})
+    monkeypatch.setattr(service, "load_games", lambda: games)
+    board = client.get("/api/board").json()
+    assert {leg["player_id"]: leg["minutes_last10"] for leg in board["legs"]} == {1: 32, 2: None}
+
+
 def test_board_games_carry_tip_time_teams_and_logos_in_tip_order(client, monkeypatch):
     monkeypatch.setattr(service, "_teams", lambda: {1: "BOS", 2: "NYK"})
     board = client.get("/api/board").json()
@@ -170,6 +346,37 @@ def test_board_games_carry_each_sides_moneyline_and_no_vig_win_chance(client, mo
 
 def test_board_games_have_no_moneyline_when_none_are_archived(client):
     assert all(g["moneyline"] is None for g in client.get("/api/board").json()["games"])
+
+
+def test_unarchived_kalshi_game_takes_kalshis_own_game_winner_price(monkeypatch):
+    from edgefinder.api import live_markets
+    event = GAMES[0]                                  # MIL @ BOS, tipping 2026-11-04 7 PM ET
+    ticker = "KXNBAGAME-26NOV04MILBOS"
+    payload = {"markets": [
+        {"event_ticker": ticker, "ticker": f"{ticker}-MIL", "status": "active", "yes_ask_dollars": "0.4800"},
+        {"event_ticker": ticker, "ticker": f"{ticker}-BOS", "status": "active", "yes_ask_dollars": "0.5600"}]}
+    monkeypatch.setattr(live_markets, "_kalshi_winners", lambda: (dt.datetime.fromisoformat(WHEN), payload))
+    monkeypatch.setattr(service.propline, "fetch_slate", lambda **kw: pytest.fail("no PropLine request"))
+    fallback = {"book": "fanduel"}
+    game = {"game": f"{event['away']} @ {event['home']}", "tip": event["commence_time"], "away": "MIL",
+            "home": "BOS", "started": False, "moneyline": fallback}
+    started = game | {"started": True}
+    other = game | {"away": "NYK", "home": "PHI"}                 # no Kalshi market for it
+    service._fill_kalshi_moneylines([game, started, other])
+    assert game["moneyline"]["book"] == "kalshi"
+    assert (game["moneyline"]["away_odds"], game["moneyline"]["home_odds"]) == (108, -127)
+    assert started["moneyline"] == fallback and other["moneyline"] == fallback
+
+
+def test_in_play_propline_reads_pause_when_the_days_allowance_runs_low(monkeypatch):
+    calls = []
+    monkeypatch.setattr(service.propline, "fetch_slate", lambda **kw: calls.append(1) or ([], 250))
+    monkeypatch.setattr(service, "_live_paused_until", None)
+    service.clear_cache()
+    assert service.market_slate()["at"] is not None and calls == [1]       # read, then paused
+    service.clear_cache()
+    assert service.market_slate() == {"at": None, "games": []} and calls == [1]
+    service.clear_cache()
 
 
 def test_board_switches_to_draftkings_and_compares_the_matching_fanduel_price(client, monkeypatch):
@@ -372,6 +579,91 @@ def test_a_game_that_has_not_started_has_no_detail(feed):
     assert feed.get("/api/live/g2").json()["detail"] is None
 
 
+def test_live_uses_kalshi_game_winners_when_the_primary_feed_has_none(feed, monkeypatch):
+    from dataclasses import replace
+
+    from edgefinder.api import live_markets
+    from edgefinder.data import kalshi
+
+    game = replace(_game(), tip="2026-12-13T00:00:00Z")
+    event = "KXNBAGAME-26DEC12MILBOS"
+    rows = [{"ticker": f"{event}-{team}", "event_ticker": event, "status": "active", "yes_ask_dollars": ask}
+            for team, ask in (("MIL", ".42"), ("BOS", ".63"))]
+    monkeypatch.setattr(nba_live, "fetch_games", lambda: [game])
+    monkeypatch.setattr(service, "market_slate", lambda: {"at": None, "games": []})
+    monkeypatch.setattr(service, "load_moneylines", pd.DataFrame)
+    monkeypatch.setattr(live_markets, "_history", {})
+    monkeypatch.setattr(kalshi, "fetch_game_winners", lambda: {"markets": rows})
+
+    result = feed.get("/api/live/g1/markets").json()
+    [book] = result["books"]
+    [point] = book["points"]
+    assert book["book"] == "kalshi" and book["moneyline_open"] and point["live"]
+    assert result["checked_at"] == point["at"]
+    assert (point["away_pct"], point["home_pct"]) == (40.0, 60.0)
+
+    rows[1]["status"] = "closed"
+    service.clear_cache()
+    [after] = feed.get("/api/live/g1/markets").json()["books"]
+    assert not after["moneyline_open"] and after["points"] == [point]
+
+
+def test_live_markets_keep_each_books_history_and_drop_unavailable_quotes(feed, monkeypatch):
+    from edgefinder.api import live_markets
+    from edgefinder.data import propline
+
+    monkeypatch.setattr(live_markets, "_history", {})
+    tip = f"{service.today().isoformat()}T23:00:00Z"
+    now = dt.datetime.now(dt.timezone.utc)
+    opening = {"away": "Milwaukee Bucks", "home": "Boston Celtics", "commence_time": tip,
+               "book": "fanduel", "away_odds": 125, "home_odds": -145,
+               "fetched_at": (now - dt.timedelta(hours=3)).isoformat()}
+    archived = pd.DataFrame([opening])
+    monkeypatch.setattr(service, "load_moneylines", lambda: archived)
+    active_line = {"key": "h2h", "line_type": "main", "outcomes": [
+        {"side": "away", "price": 185}, {"side": "home", "price": -210}]}
+    prop = {"key": "player_points", "line_type": "main", "outcomes": [
+        {"description": "Jaylen Brown", "player_id": "nba:1", "point": 25.5, "name": "Over", "price": -110},
+        {"description": "Jaylen Brown", "player_id": "nba:1", "point": 25.5, "name": "Under", "price": -115}]}
+    books = [{"key": "fanduel", "markets": [active_line, prop, prop | {"period": "q4"}]},
+             {"key": "draftkings", "pregame_only": True, "markets": [active_line]},
+             {"key": "kalshi", "markets": [active_line]}]
+    listing = {"away_team": opening["away"], "home_team": opening["home"], "commence_time": tip,
+               "live": True, "bookmakers": books}
+    calls = []
+
+    def fetch(*, in_play):
+        calls.append(in_play)
+        return [listing], 20
+
+    monkeypatch.setattr(propline, "fetch_slate", fetch)
+    assert feed.get("/api/live/g2/markets").json() == {"books": [], "checked_at": None}
+    assert not calls
+    # The scheduled sample records a price before any viewer requests this game's markets.
+    api_app.live.capture_moneylines()
+    assert live_markets._history["g1"]["fanduel"][-1]["away_odds"] == 185
+    response = feed.get("/api/live/g1/markets").json()
+    assert response == feed.get("/api/live/g1/markets").json()
+    assert calls == [True]
+    [book, kalshi] = response["books"]
+    assert book["book"] == "fanduel" and book["moneyline_open"]
+    assert [(p["live"], p["away_odds"]) for p in book["points"]] == [(False, 125), (True, 185)]
+    assert len(book["props"]) == 1 and book["props"][0]["under_odds"] == -115
+    assert kalshi["book"] == "kalshi" and kalshi["moneyline_open"] and kalshi["points"][0]["live"]
+    assert kalshi["props"] == []
+
+    # A temporarily suspended market leaves its history behind without a current price.
+    with service._cache_lock:
+        service._cache.pop(("live", "market-slate"))
+    listing["bookmakers"] = [{"key": "fanduel", "markets": [
+        active_line | {"suspended_at": tip}, prop | {"suspended_at": tip}]}]
+    closed, kalshi_closed = feed.get("/api/live/g1/markets").json()["books"]
+    assert not closed["moneyline_open"] and not closed["props"]
+    assert closed["points"] == book["points"]
+    assert not kalshi_closed["moneyline_open"] and kalshi_closed["points"] == kalshi["points"]
+    assert feed.get("/api/live/no-game/markets").status_code == 404
+
+
 def test_live_receipt_times_are_cached_source_times_not_browser_request_times(feed):
     first = feed.get("/api/live").json()
     second = feed.get("/api/live").json()
@@ -381,6 +673,27 @@ def test_live_receipt_times_are_cached_source_times_not_browser_request_times(fe
     assert first[0]["detail_available"] is True
     upcoming = next(game for game in first if game["state"] == "upcoming")
     assert upcoming["detail_received_at"] is None
+
+
+def test_live_moneylines_restore_recorded_quotes_after_restart(feed, monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    from edgefinder.api import live_markets
+
+    game = replace(_game(), status=nba_live.FINAL)
+    now = dt.datetime.now(dt.timezone.utc)
+    stale = live_markets._pair(150, -160, now - dt.timedelta(days=3), True)
+    opening = live_markets._pair(140, -150, now - dt.timedelta(hours=2), True)
+    last = live_markets._pair(190, -210, now - dt.timedelta(minutes=1), True)
+    history = {game.game_id: {"kalshi": [stale, opening, last]}}
+    monkeypatch.setattr(live_markets, "_history", history)
+    path = tmp_path / "history.json"
+    live_markets.save_history(path, None)
+    history.clear()
+    live_markets.restore_history(path)
+    monkeypatch.setattr(service, "load_moneylines", pd.DataFrame)
+    result = live_markets.markets(game, [game])
+    assert result["books"] == [{"book": "kalshi", "points": [opening, last], "moneyline_open": False, "props": []}]
 
 
 def test_a_failed_game_detail_keeps_the_scoreboard_and_reports_unavailability(feed, monkeypatch):
@@ -602,6 +915,23 @@ def test_a_game_that_has_tipped_off_is_marked_started_and_left_out_of_suggestion
     assert all(g["started"] for g in after["games"] if g["tip"])
     for style in after["styles"]:
         assert client.get("/api/ideas", params={"style": style}).json() == []
+    assert client.post("/api/slip", json={"legs": [after["legs"][0]["id"]]}).status_code == 422
+
+
+def test_nba_tip_closes_the_game_before_the_book_cutoff(client, monkeypatch):
+    full = client.get("/api/board").json()
+    matchup = full["games"][0]
+    official_tip = (pd.Timestamp(matchup["tip"]) - pd.Timedelta(minutes=10)).isoformat()
+    game = nba_live.LiveGame("1", nba_live.LIVE, "1st Qtr", 1, "10:00",
+                             matchup["away"], matchup["home"], 2, 0, tip=official_tip)
+    monkeypatch.setattr(service, "nba_slate", lambda date: {(game.away, game.home): game})
+    slate = client.get("/api/board/slate").json()
+    assert slate["games"][0]["started"] and slate["games"][0]["tip"] == official_tip
+    assert slate["games"][0]["close_at"] == matchup["tip"]
+    ids = [leg["id"] for leg in full["legs"] if leg["game"] == matchup["game"]]
+    assert client.post("/api/slip", json={"legs": ids[:1]}).status_code == 422
+    early = client.get("/api/ideas/opening", params={"style": "Higher hit rate", "game": matchup["game"]})
+    assert early.json()["ideas"] == early.json()["legs"] == []
 
 
 def test_the_simulation_route_answers_for_a_game_on_the_board(client):
@@ -687,6 +1017,34 @@ def test_refresh_without_games_or_key_says_why(client, monkeypatch):
     assert response.status_code == 503 and "No PropLine key" in response.json()["detail"]
 
 
+def test_overlapping_refreshes_only_call_the_provider_once(client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from edgefinder.data import price_refresh
+
+    entered, finish = Event(), Event()
+    calls = []
+
+    def refresh(events, now):
+        calls.append(events)
+        entered.set()
+        assert finish.wait(5)
+        return {"games": 1}
+
+    monkeypatch.setattr(service, "_last_refresh", {})
+    monkeypatch.setattr(price_refresh, "pregame_events", lambda *args: [{"event_id": "e1"}])
+    monkeypatch.setattr(price_refresh, "refresh", refresh)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(client.post, "/api/refresh", json={"book": "fanduel"})
+        try:
+            assert entered.wait(5)
+            assert client.post("/api/refresh", json={"book": "draftkings"}).status_code == 429
+        finally:
+            finish.set()
+        assert pending.result().status_code == 200
+    assert len(calls) == 1
+
+
 def test_each_leg_carries_its_own_last_20_record():
     games = pd.DataFrame({"player_id": 7, "pts": [10, 20, 30, 12], "game_date": pd.date_range("2026-10-01", periods=4)})
     recent = {7: games}
@@ -699,6 +1057,20 @@ def test_each_leg_carries_its_own_last_20_record():
     assert service.recent_record(under, recent) == {"hits": 1, "games": 4}
     assert service.recent_record(rung, recent) == {"hits": 2, "games": 4}
     assert service.recent_record(over, {}) is None
+
+
+def test_opening_suggestion_trends_use_only_the_last_ten_completed_games(client, monkeypatch):
+    day = pd.Timestamp(DAY)
+    logs = pd.DataFrame({"player_id": [7] * 13, "game_date": pd.date_range(day - pd.Timedelta(days=12), day),
+                         "pts": list(range(12)) + [99]})
+    monkeypatch.setattr(service, "load_games", lambda: logs)
+    monkeypatch.setattr(service, "candidates", lambda *args: (
+        pd.DataFrame(index=[1]), {"date": DAY, "book": "fanduel", "model": "minutes-v1"}))
+    monkeypatch.setattr(service, "_find_ideas", lambda *args: ([{"legs": [1]}], []))
+    monkeypatch.setattr(service, "_board_legs", lambda *args: [{"id": 1, "player_id": 7, "stat": "points", "game": "A @ B"}])
+    monkeypatch.setattr(service, "_attach_lineups", lambda *args: None)
+    data = client.get("/api/ideas/opening", params={"style": "Higher hit rate"}).json()
+    assert data["legs"][0]["trend"] == list(range(2, 12))
 
 
 def test_a_build_running_when_the_cache_is_cleared_is_not_saved():

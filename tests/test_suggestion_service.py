@@ -62,7 +62,7 @@ def test_archiving_an_offer_keeps_the_original_odds_and_probability(monkeypatch)
 def test_nightly_trial_does_not_request_another_book_or_model(monkeypatch):
     from edgefinder.api import service
     calls=[]
-    monkeypatch.setattr(service,'ideas',lambda *args: calls.append(args))
+    monkeypatch.setattr(service,'capture_ideas',lambda *args: calls.append(args))
     ss.capture_nightly()
     assert calls[0][1:]==('fanduel','context-v2','Higher hit rate')
 

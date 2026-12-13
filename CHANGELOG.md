@@ -4,6 +4,167 @@ Newest first. Dates are when the work was committed.
 
 ## Unreleased
 
+### Review fixes: trials restart instead of being re-locked, and PropLine is protected
+
+- **Trials restart on new ids.** A one-time "upgrade" in `freeze_protocol` had rewritten the
+  Steady stack v4 locks in place on 2026-12-11 when recording moved to the snapshot capture and
+  the starred-first search on fully priced games. That upgrade is removed; a lock taken on other
+  rules is now always refused. Steady stack restarts as v5 (v4 mixes rules: 2026-12-10 under
+  the old ones, 2026-12-11 on under the new), Long shot as v5 and Higher hit rate as v2 (neither
+  had recorded a slip). Old slips stay in the database.
+- **The Kalshi board fills missing moneylines from Kalshi's own game-winner markets** (free)
+  instead of an in-play PropLine request on every board rebuild.
+- **In-play PropLine reads pause** for 30 minutes whenever PropLine reports fewer than 300
+  requests left for the day, so the snapshots, noon preview and price refreshes keep enough.
+
+- The private app can create a Kalshi combo market from a complete set of matching legs and open it after verifying every returned selection. The integration is limited to market creation.
+
+- Tightened the mobile suggestion header, Steady stack controls, and estimates. The slate shows upcoming and started game counts separately.
+- Live opens on the in-play moneyline history, with pregame history available separately. Recent samples survive local server restarts, and the chart leaves gaps for missed quotes.
+
+- Parlay keeps player search near the games and shows three suggested legs upfront. Longer slips can expand in place and show how many games they cover.
+- Suggested and built slips can copy their exact selections and links. Kalshi links use matched open contract tickers. FanDuel offers a prefilled slip when every selection matches, with individual links for partial matches.
+
+- Live samples moneyline quotes while games are in play, even when nobody has a matchup open. The history slider keeps the selected quote through updates and has a Latest button to resume following the market.
+
+- Top Picks explains better odds in plain language, with the other books’ implied chance and the model context available on tap.
+- Public preview mode keeps real-data browsing and paper slip calculations, with operator controls and paper-offer writes disabled, browser security headers, and API request size limits.
+
+### Parlay layout and loading
+
+- Suggested legs use compact rows with the player, line, odds, and a short reason visible. Tap a leg for its game-by-game chart and supporting details. Your slip also uses tighter rows.
+- Parlay shows games and the suggested slip first, then player search and top picks. Board settings has a shortcut from the top of the page.
+- The slate, suggested slip, and full player board show labeled placeholders during loading. Light mode uses a higher-contrast Ball Knowledge mark.
+
+### Suggestion styles and Steady stack
+
+- Parlay offers Higher hit chance, Mid payout, and Higher payout first.
+  Moderate payout is under More styles. Steady stack and Long shot are
+  under Paper experiments, and the last selected style is remembered.
+- Steady stack offers 3, 5, 8, and 10 legs. Switching to a bigger stack can add
+  its extra legs directly when it contains every current selection.
+- Suggested slips display No modeled edge when they fail the value screen
+  or have a nonpositive modeled return.
+
+### Suggested slip design, themes, and accessibility
+
+- Suggested slip uses stronger typography and shows up to ten actual game
+  results against each leg's line, with the estimate and American odds alongside.
+- Suggested slip uses Ball Knowledge's blue and slate palette, including blue
+  trend bars for hits.
+- The desktop layout uses the available width. System, Light, and Dark themes
+  are available in the navigation and remembered on the device.
+- Added a keyboard skip link, clearer focus styling, and text equivalents for
+  per-leg charts. Game-strip scrolling follows the device's reduced-motion
+  preference.
+
+### Live game layout and win chances
+
+- Game stats now sit below the moneyline chart. On court shows active lineups
+  together with the full starters and bench box score.
+- Live moneyline cards lead with win percentages and show American odds beneath
+  them. Kalshi can be selected for any matchup, with a fallback to its own game
+  winner feed when no quote comes through the existing feed.
+
+### Pregame availability and suggestion tracking
+
+- Parlay uses the NBA schedule and game status alongside sportsbook cutoff times.
+  Started games close to pregame suggestions and pricing, and a saved estimate is
+  labeled as historical.
+- Paper trial capture and server warm-up run independently of public offer counts.
+  The public count records each eligible suggestion once when it is shown.
+- Starred picks use the same rule in the UI and the suggestion search. Overlapping
+  odds refreshes share a cooldown and cannot issue duplicate provider requests.
+- The first suggestion and its leg evidence load independently of the full props
+  board.
+
+### Faster opening load
+
+- Parlay shows game cards and board controls while player props and suggested
+  slips load. Price comparisons do less work, and the web board skips unused
+  historical summaries on its opening request.
+
+### Mobile slate and suggested-slip improvements
+
+- The mobile slate shows three matchups at a time. Returning from a matchup
+  restores both the page scroll and the slate’s horizontal position.
+- The suggested-slip action sits above the figures and legs. Each leg shows its
+  recent hit history when available, with more evidence a tap away.
+- Stale suggestions offer Fetch new odds inline, with refresh feedback alongside
+  the slip. The two displayed moneyline win percentages add up to 100%.
+
+### Inline board controls and moneylines
+
+- Parlay puts the game day and price source above the slate. The model and refresh
+  actions are under Model & maintenance, and older recorded days stay in the date picker.
+- Tonight’s matchup cards and Live show the market-implied win percentage beside
+  each team’s American odds.
+- Kalshi NBA game-winner prices from PropLine are shown as American equivalents.
+  The pregame snapshot job archives them alongside sportsbook moneylines, and Live
+  collects in-play Kalshi quotes as a separate chart series by source.
+
+### Visible navigation and submenus
+
+- Pregame matchups open on Overview, with direct tabs for player props and game
+  breakdown. Visible submenus open lineup notes, starred picks, milestones, team
+  stats, and the simulation.
+- Live groups lineups and plays, team box scores, player props, and the shot
+  chart under visible controls. In-play props can be filtered to players on court.
+- Record uses visible Paper slips and Model record tabs, with direct access to
+  last night's results, the trials, stat breakdowns, the pick log, and the audit
+  trail.
+
+### Pregame context on suggested legs
+
+- A selected pregame matchup shows its suggested slip before the full prop list, with
+  expandable lineup notes from the injury report.
+- Suggested legs surface a historical average without a teammate listed out when the
+  split supports the line. Open the leg for the available with/without averages, sample
+  sizes, and pick evidence.
+
+### Live game center
+
+- The selected game keeps its score and clock visible while you scroll. The on-court view uses
+  the NBA feed's player flags, headshots and running totals, with one-tap access to the full box score.
+- A shared moneyline chart shows both teams for the selected sportsbook. It uses archived pregame
+  snapshots and collects in-play updates while a live game is open. A scrubber shows the actual
+  American prices at each snapshot.
+- Live player props group the available lines by player, with current NBA stats next to the
+  American odds. Pregame fallback quotes are labeled, with paper slip building on Parlay.
+
+### Player-first props and leg evidence
+
+- Matchup props show one card per player, sorted by recent minutes when known.
+  The main line opens first, with player search and expandable stats and milestones.
+- Suggested legs show one short reason on each row. Expand a leg to see averages,
+  historical hits, and the available model and price evidence.
+
+### Pregame matchup overview
+
+- A matchup opens with team logos, Eastern tip time, and the market’s win
+  chances when available. Up to two featured player props show why they were
+  selected, recent hit counts and averages, and an add-to-slip action.
+- The full prop list follows the featured props. After tip-off, the matchup
+  links to Live and shows the archived pregame prices.
+
+### Tonight at a glance
+
+- Parlay opens with a compact matchup strip showing both team logos, abbreviations,
+  and Eastern tip times. Each matchup opens its player props directly.
+- The suggested slip sits below the games and explains how it was chosen. Each leg
+  shows its recent hit count, last-10 average, and season average when available.
+  Board filters and refresh actions are grouped under Board settings.
+
+### Trial lock and preview recording fixes
+
+- The trial lock now detects changes to the starred-pick EV threshold and the
+  starred-first search. Existing locks upgrade only when the stored and current
+  fingerprints match the known versions, preserving trial IDs and prior results.
+- When a displayed slip uses a preview-only game, the trial searches fully priced
+  starred picks first, then the full priced pool if needed. Trial-only slips can
+  be graded without increasing the public offers count. A slip later displayed
+  on the board counts once.
+
 ### Model scorecard on the Record tab
 
 - A "Model scorecard" section at the top of Record scores every model, price source and stat

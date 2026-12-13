@@ -38,6 +38,17 @@ it('hides a previous payout immediately when the selected quote changes', async 
   expect(screen.queryAllByText(/Estimated profit \$20/).length).toBeGreaterThan(0)
 })
 
+it('shows a saved estimate as historical and stops pricing when the game starts', async () => {
+  const price = { legs: 1, to_win: 9, total_return: 19, chance_pct: 55 }
+  const historical = { price, recordedAt: Date.now() }
+  render(<SlipPanel {...props} closed historical={historical} />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+  expect(api.slip).not.toHaveBeenCalled()
+  expect(screen.getByText(/Pregame estimate saved.*has started/)).toBeTruthy()
+  expect(screen.getByRole('button', { name: /View pregame slip/ })).toBeTruthy()
+  expect(screen.queryByLabelText('Stake')).toBeNull()
+})
+
 it('never shows an old mobile payout after a pricing failure', async () => {
   vi.mocked(api.slip).mockResolvedValueOnce({ legs: 1, to_win: 50 })
   const view = render(<SlipPanel {...props} />)

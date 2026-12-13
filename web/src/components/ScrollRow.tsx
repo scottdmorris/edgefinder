@@ -1,12 +1,17 @@
 // A row that scrolls sideways, made easy with a mouse: arrow buttons at either end appear
 // on wider screens whenever there is more to see that way. Touch screens just swipe.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 const STEP_SHARE = 0.8         // each arrow click moves most of a screen's width
 
-export function ScrollRow({ label, children }: { label: string; children: ReactNode }) {
+export function ScrollRow({ label, children, scrollPosition }: {
+  label: string; children: ReactNode; scrollPosition?: RefObject<number>
+}) {
   const box = useRef<HTMLDivElement>(null)
   const [more, setMore] = useState({ left: false, right: false })
+  useLayoutEffect(() => {
+    if (box.current && scrollPosition) box.current.scrollLeft = scrollPosition.current
+  }, [scrollPosition])
   const measure = useCallback(() => {
     const el = box.current
     if (!el) return
@@ -19,7 +24,8 @@ export function ScrollRow({ label, children }: { label: string; children: ReactN
   }, [measure, children])
   const go = (direction: number) => {
     const el = box.current
-    if (el) el.scrollBy({ left: direction * el.clientWidth * STEP_SHARE, behavior: 'smooth' })
+    if (el) el.scrollBy({ left: direction * el.clientWidth * STEP_SHARE,
+      behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   }
   const arrow = (direction: number, shown: boolean) => shown && (
     <button type="button" aria-label={`Scroll ${label} ${direction < 0 ? 'left' : 'right'}`} onClick={() => go(direction)}
@@ -29,7 +35,10 @@ export function ScrollRow({ label, children }: { label: string; children: ReactN
   )
   return <div className="relative">
     {arrow(-1, more.left)}
-    <div ref={box} role="group" aria-label={label} onScroll={measure} className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto scroll-smooth px-1 pb-1">
+    <div ref={box} role="group" aria-label={label} onScroll={(event) => {
+      if (scrollPosition) scrollPosition.current = event.currentTarget.scrollLeft
+      measure()
+    }} className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
       {children}
     </div>
     {arrow(1, more.right)}

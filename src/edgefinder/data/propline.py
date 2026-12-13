@@ -30,6 +30,8 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+from . import nba_players
+
 DATA = Path(__file__).resolve().parents[3] / "data"
 KEY_PATH = DATA / "propline_key.txt"
 LINES_PATH = DATA / "nba_propline_lines.csv"
@@ -40,6 +42,7 @@ BASE = "https://api.prop-line.com/v1"
 SPORT_KEY = "basketball_nba"
 FANDUEL = "fanduel"
 BOOKS = (FANDUEL, "draftkings")    # the books everything before the +EV screen reads
+MONEYLINE_BOOKS = (*BOOKS, "kalshi")  # game winners only, separate from prop records
 MARKETS = {"player_points": "points", "player_rebounds": "rebounds",
            "player_assists": "assists", "player_threes": "threes"}
 GAME_MARKETS = ("h2h", "spreads", "totals")
@@ -65,22 +68,29 @@ def get_api_key() -> str | None:
     return None
 
 
-def fetch_slate(get=requests.get) -> tuple[list[dict], int | None]:
+def fetch_slate(get=requests.get, *, in_play: bool = False, fanduel_ids: bool = False) -> tuple[list[dict], int | None]:
     """Every listed NBA game with every book's main lines for the four stats. One request.
     Returns the games and the requests left today (None if PropLine did not say)."""
     key = get_api_key()
     if not key:
         raise PropLineError("No PropLine key configured")
+    params = {"markets": ",".join([*MARKETS, "h2h"] if in_play else [*MARKETS, *GAME_MARKETS])}
+    if in_play:
+        params.update(bookmakers=",".join(MONEYLINE_BOOKS), max_age="150")
+    if fanduel_ids:
+        params.update(bookmakers=FANDUEL, includeBookIds="true")
     try:
         response = get(f"{BASE}/sports/{SPORT_KEY}/odds", headers={"X-API-Key": key},
-                       params={"markets": ",".join([*MARKETS, *GAME_MARKETS])},
-                       timeout=REQUEST_TIMEOUT)
+                       params=params, timeout=12 if in_play else REQUEST_TIMEOUT)
     except requests.RequestException as exc:
         raise PropLineError(f"PropLine request failed ({type(exc).__name__})") from None
     if not response.ok:
         raise PropLineError(f"PropLine returned HTTP {response.status_code}")
     remaining = response.headers.get("x-daily-remaining")
-    games = response.json()
+    try:
+        games = response.json()
+    except ValueError:
+        raise PropLineError("PropLine returned unreadable odds") from None
     if not isinstance(games, list):
         raise PropLineError("PropLine returned an unexpected payload")
     return games, int(remaining) if remaining and remaining.isdigit() else None
@@ -174,13 +184,23 @@ def _when(text: str) -> dt.datetime:
 
 
 def match_game(event: dict, games: list[dict]) -> dict | None:
-    """PropLine's listing of one of our (Odds API) games: same teams, tip within hours."""
+    """Match home and away by NBA code and take the closest tip within the allowed window."""
+    def team(name: str) -> str:
+        return nba_players.team_abbreviation(name) or name
+
     tip = _when(event["commence_time"])
+    away, home = team(event["away"]), team(event["home"])
+    best, distance = None, dt.timedelta(hours=SAME_GAME_HOURS)
     for game in games:
-        if (game.get("home_team") == event["home"] and game.get("away_team") == event["away"]
-                and abs(_when(game["commence_time"]) - tip) <= dt.timedelta(hours=SAME_GAME_HOURS)):
-            return game
-    return None
+        if team(game.get("home_team") or "") != home or team(game.get("away_team") or "") != away:
+            continue
+        try:
+            delta = abs(_when(game["commence_time"]) - tip)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        if delta < distance or (best is None and delta == distance):
+            best, distance = game, delta
+    return best
 
 
 def snapshot_rows(games: list[dict], due: list[tuple[dict, str]], fetched_at: str) -> list[dict]:

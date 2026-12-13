@@ -20,6 +20,7 @@ data/kalshi_snapshots.csv
 data/price_gap_log.csv
 data/book_gap_log.csv
 data/job_heartbeat.json
+data/nba_live_moneylines.json
 data/*.chain.jsonl
 data/*.log
 data/odds_api_key.txt

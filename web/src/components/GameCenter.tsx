@@ -8,43 +8,26 @@ import { Photo, Pills } from './ui'
 
 type Detail = NonNullable<GameDetail['detail']>
 const LATEST_PLAYS = 4
-const TABS = [{ id: 'stats', label: 'Stats' }, { id: 'plays', label: 'Plays' }, { id: 'box', label: 'Box score' }]
 
 /** `mine` are the players on your slip in this game: their plays stand out in the feed. */
-export function GameCenter({ game, mine = [] }: { game: GameDetail & { detail: Detail }; mine?: string[] }) {
-  const [tab, setTab] = useState('stats')
+export function GameCenter({ game, mine = [], view, onAllPlays }: {
+  game: GameDetail & { detail: Detail }; mine?: string[]; view: 'stats' | 'plays' | 'shots'; onAllPlays?: () => void
+}) {
   // box-score plays name players by surname ("Banchero makes driving layup")
   const surnames = mine.map((name) => name.split(' ').slice(-1)[0]).filter((name) => name.length > 2)
   const colors = { [game.away.team]: game.away.color, [game.home.team]: game.home.color }
-  return (
-    <div className="mt-5">
-      <Pills label="Game view" value={tab} onChange={setTab} options={TABS} />
-      <div className="mt-4">
-        {tab === 'stats' && <Stats game={game} colors={colors} surnames={surnames} onAllPlays={() => setTab('plays')} />}
-        {tab === 'plays' && <Plays plays={game.detail.plays} colors={colors} gameId={game.id} surnames={surnames} />}
-        {tab === 'box' && <Box game={game} />}
-      </div>
-    </div>
-  )
+  if (view === 'plays') return <Plays plays={game.detail.plays} colors={colors} gameId={game.id} surnames={surnames} />
+  if (view === 'shots') return <Shots game={game} colors={colors} />
+  return <Stats game={game} colors={colors} surnames={surnames} onAllPlays={onAllPlays} />
 }
 
 function Stats({ game, colors, surnames, onAllPlays }: {
-  game: GameDetail & { detail: Detail }; colors: Record<string, string>; surnames: string[]; onAllPlays: () => void
+  game: GameDetail & { detail: Detail }; colors: Record<string, string>; surnames: string[]; onAllPlays?: () => void
 }) {
   const { detail } = game
   return (
     <div className="space-y-6">
-      {game.state === 'live' && detail.plays.length > 0 && (
-        <div>
-          <div className="mb-2 flex items-baseline justify-between">
-            <Heading>Latest plays</Heading>
-            <button type="button" onClick={onAllPlays} className="text-xs font-semibold text-muted underline hover:text-text">All plays</button>
-          </div>
-          <Plays plays={detail.plays.slice(0, LATEST_PLAYS)} colors={colors} gameId={game.id} surnames={surnames} />
-        </div>
-      )}
       <Quarters detail={detail} colors={colors} />
-      <Shots game={game} colors={colors} />
       {detail.compare.length > 0 && (
         <div>
           <Heading>Team stats</Heading>
@@ -63,6 +46,15 @@ function Stats({ game, colors, surnames, onAllPlays }: {
               </div>
             ))}
           </div>
+        </div>
+      )}
+      {game.state === 'live' && detail.plays.length > 0 && (
+        <div>
+          <div className="mb-2 flex items-baseline justify-between">
+            <Heading>Latest plays</Heading>
+            {onAllPlays && <button type="button" onClick={onAllPlays} className="text-xs font-semibold text-muted underline hover:text-text">All plays</button>}
+          </div>
+          <Plays plays={detail.plays.slice(0, LATEST_PLAYS)} colors={colors} gameId={game.id} surnames={surnames} />
         </div>
       )}
       <div>
@@ -175,12 +167,13 @@ function Plays({ plays, colors, gameId, surnames = [] }: {
 
 const BOX_COLUMNS: (keyof BoxRow)[] = ['Min', 'Pts', 'Reb', 'Ast', 'FG', '3PT', 'FT', 'Stl', 'Blk', 'TO', 'PF', '+/-']
 
-function Box({ game }: { game: GameDetail & { detail: Detail } }) {
+export function Box({ game }: { game: GameDetail & { detail: Detail } }) {
   const [team, setTeam] = useState(game.away.team)
   const box = game.detail.box[team]
   return (
     <div>
-      <Pills label="Box score team" value={team} onChange={setTeam} options={[game.away.team, game.home.team].map((t) => ({ id: t, label: t }))} />
+      <Pills label="Box score team" value={team} onChange={setTeam} hideLabel underline options={[game.away.team, game.home.team].map((t) => ({ id: t, label: t }))} />
+      {!box?.starters.length && !box?.bench.length && <p className="mt-3 text-sm text-muted">The NBA feed has no box score rows for {team} yet.</p>}
       {(['starters', 'bench'] as const).map((group) => box?.[group].length ? (
         <div key={group} className="mt-4">
           <Heading>{group === 'starters' ? 'Starters' : 'Bench'}</Heading>
@@ -199,7 +192,7 @@ function Box({ game }: { game: GameDetail & { detail: Detail } }) {
                       <div className="flex items-center gap-2 whitespace-nowrap font-semibold">
                         <Photo src={row.photo} size={30} />
                         {row.Player}
-                        {row.on_court && <span className="live-dot size-1.5 rounded-full bg-good" title="On the court" />}
+                        {game.state === 'live' && row.on_court && <span className="size-1.5 rounded-full bg-good" role="img" aria-label="On court" />}
                       </div>
                     </td>
                     {BOX_COLUMNS.map((c) => (
@@ -212,7 +205,7 @@ function Box({ game }: { game: GameDetail & { detail: Detail } }) {
           </div>
         </div>
       ) : null)}
-      <p className="mt-2 text-xs text-muted">A green dot marks players on the court right now; orange fouls are four or more.</p>
+      <p className="mt-2 text-xs text-muted">{game.state === 'live' && 'Green dot · on court. '}Orange · four or more fouls.</p>
     </div>
   )
 }

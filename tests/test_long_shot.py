@@ -79,7 +79,7 @@ def test_long_shot_revision_records_separately_from_the_saved_trial():
     assert current and current != previous
     record = sr.summary()
     assert record["long_shot"]["offered"] == record["long_shot_previous"]["offered"] == 1
-    assert record["long_shot_protocol"]["id"] == "long-shot-v4"
+    assert record["long_shot_protocol"]["id"] == "long-shot-v5"
     assert record["long_shot_previous_protocol"]["id"] == "long-shot-v1"
 
 
@@ -97,13 +97,14 @@ def test_an_ineligible_leg_keeps_the_slip_out_of_the_trial():
 
 def test_the_kalshi_long_shot_offer_goes_to_its_trial(monkeypatch):
     seen = []
-    monkeypatch.setattr(ss.suggested_record, "archive", lambda p, now, experiment=False: seen.append(experiment))
+    monkeypatch.setattr(ss.suggested_record, "archive",
+                        lambda p, now, experiment=False, trial_only=False: seen.append((experiment, trial_only)))
     table = board().assign(Game="G", tip="2026-11-16T00:00:00Z",
                            quality=[{"eligible": True}] * 18)
     chosen = {"date": "2026-11-15", "book": "kalshi", "model": "context-v2"}
     ss.archive_idea(chosen, "Long shot", None, table, list(table.index[:8]), .1, 9.0, NOW)
     ss.archive_idea(chosen | {"book": "fanduel"}, "Long shot", None, table, list(table.index[:8]), .1, 9.0, NOW)
-    assert seen == [sr.LONG_SHOT_EXPERIMENT["id"], False]
+    assert seen == [(sr.LONG_SHOT_EXPERIMENT["id"], False), (False, False)]
 
 
 def test_nightly_capture_runs_every_trial_even_when_one_fails(monkeypatch):
@@ -114,7 +115,7 @@ def test_nightly_capture_runs_every_trial_even_when_one_fails(monkeypatch):
         calls.append(args[1:])
         if args[3] == "Higher hit rate":
             raise RuntimeError("board failed")
-    monkeypatch.setattr(service, "ideas", ideas)
+    monkeypatch.setattr(service, "capture_ideas", ideas)
     ss.capture_nightly()
     assert calls == [("fanduel", "context-v2", "Higher hit rate"), ("kalshi", "context-v2", "Long shot"),
                      ("kalshi", "context-v2", "Steady stack"), ("fanduel", "context-v2", "Steady stack")]

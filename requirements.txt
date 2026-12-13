@@ -1,6 +1,7 @@
 # What the app and the scheduled jobs need. Exact versions, so an install is repeatable;
 # raise them deliberately and re-run the tests and `pip-audit -r requirements.txt`.
 requests==2.34.2
+cryptography==51.0.1
 pandas==3.0.3
 numpy==2.4.6
 scipy==1.17.1

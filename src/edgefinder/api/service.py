@@ -21,11 +21,12 @@ import numpy as np
 import pandas as pd
 
 from ..betting import correlated, odds_math
-from ..data import job_health, nba_injuries, nba_live, nba_moneylines, nba_players, nba_stats, price_refresh, propline
+from ..data import (job_health, kalshi, nba_injuries, nba_lineups, nba_live, nba_moneylines, nba_players, nba_stats,
+                   price_refresh, propline)
 from ..data.nba_snapshot_plan import EASTERN, tip_date
 from ..models import nba_stat_model
 from ..tracking import (ev_log, ev_screen, nba_alt, nba_alt_stats, nba_paper, nba_parlay, nba_view,
-                        price_gaps, signals)
+                        price_gaps, signals, suggested_record)
 from . import suggestion_service
 
 log = logging.getLogger(__name__)
@@ -220,6 +221,32 @@ def load_moneylines() -> pd.DataFrame:
     return by_file("moneylines", (nba_moneylines.MONEYLINES_PATH,), nba_moneylines.load)
 
 
+# In-play PropLine reads pause when the day's allowance (1,000) runs this low, so the scheduled
+# snapshots, the noon preview and the price refreshes always have requests left.
+LIVE_PROPLINE_RESERVE = 300
+LIVE_PROPLINE_PAUSE = dt.timedelta(minutes=30)
+_live_paused_until: dt.datetime | None = None
+
+
+def market_slate() -> dict:
+    """The in-play PropLine slate for Live, one request a minute at most, and none while the
+    day's allowance is down to LIVE_PROPLINE_RESERVE (checked again after LIVE_PROPLINE_PAUSE)."""
+    def read() -> dict:
+        global _live_paused_until
+        now_utc = dt.datetime.now(dt.timezone.utc)
+        if _live_paused_until is not None and now_utc < _live_paused_until:
+            return {"at": None, "games": []}
+        try:
+            games, remaining = propline.fetch_slate(in_play=True)
+        except (propline.PropLineError, OSError):
+            return {"at": None, "games": []}
+        if remaining is not None and remaining < LIVE_PROPLINE_RESERVE:
+            _live_paused_until = now_utc + LIVE_PROPLINE_PAUSE
+            log.warning("PropLine has %s requests left today: pausing in-play reads", remaining)
+        return {"at": now_utc, "games": games}
+    return cached(("live", "market-slate"), read, 60)
+
+
 def load_all_books() -> pd.DataFrame:
     """Every book's archived main lines (the +EV screen's input)."""
     return by_file("propline_all", (propline.LINES_PATH,), lambda: propline.load_snapshots(books=None))
@@ -411,8 +438,13 @@ def candidates(date: str | None, book: str | None, model: str | None) -> tuple[p
     table, chosen = candidate_rows(date, book, model)
 
     def build() -> pd.DataFrame:
+        events = set(table["event_id"].astype(str))
+
+        def for_events(frame: pd.DataFrame) -> pd.DataFrame:
+            return frame if frame.empty else frame[frame["event_id"].astype(str).isin(events)]
+
         enriched = suggestion_service.enrich(table, {k: chosen[k] for k in ("date", "book", "model")},
-                                             board_ledger(), _all_x_plus(), load_games(),
+                                             for_events(board_ledger()), for_events(_all_x_plus()), load_games(),
                                              dt.datetime.now(dt.timezone.utc), injury_report())
         # Model / Price / Both: the price screen's flag for this very side at this book, if any
         return signals.tag(enriched, price_flags(chosen["date"]), chosen["book"])
@@ -485,59 +517,171 @@ def _tips() -> dict[str, str]:
     return tips
 
 
-def _games(table: pd.DataFrame, book: str = "fanduel") -> list[dict]:
+def nba_slate(date: str) -> dict[tuple[str, str], nba_live.LiveGame]:
+    """Today's scoreboard, keyed by team pair. Historical boards use their ledger times."""
+    if date != today().isoformat():
+        return {}
+    from . import live
+
+    try:
+        games = live._scoreboard()
+    except nba_live.LiveDataError:
+        return {}
+    return {(game.away, game.home): game for game in games
+            if game.tip and tip_date({"commence_time": game.tip}) == date}
+
+
+def _matchup_codes(game: str) -> tuple[str, str]:
+    away, _, home = game.partition(" @ ")
+    return nba_players.team_abbreviation(away) or away, nba_players.team_abbreviation(home) or home
+
+
+def _nba_started(game: nba_live.LiveGame | None) -> bool:
+    return game is not None and game.status in (nba_live.LIVE, nba_live.FINAL)
+
+
+def _closed_rows(table: pd.DataFrame, date: str, tips: dict[str, str]) -> pd.Series:
+    live = nba_slate(date)
+    closed_games = {game for game in table["Game"].unique() if _nba_started(live.get(_matchup_codes(game)))}
+    blocked = table["Game"].isin(closed_games)
+    if "event_id" in table:
+        events = table["event_id"].astype(str)
+        closed = {event for event in events.unique() if _started(tips.get(event))}
+        blocked |= events.isin(closed)
+    if "tip" in table:
+        blocked |= table["tip"].isin({tip for tip in table["tip"].dropna().unique() if _started(tip)})
+    return blocked
+
+
+def _games(table: pd.DataFrame, book: str = "fanduel", date: str | None = None) -> list[dict]:
     """The day's games like a sportsbook lists them: tip-off order, each side's code and logo,
     how many players have props, and the latest moneyline with each side's no-vig win chance
     (the chosen book's when it has one; None before any is archived). Display only."""
     tips = _tips()
+    live = nba_slate(date) if date else {}
     lines = nba_moneylines.latest(load_moneylines(), book)
     games = []
     for game, rows in table.groupby("Game"):
-        away, _, home = str(game).partition(" @ ")
-        codes = [nba_players.team_abbreviation(name) or name for name in (away, home)]
-        tip = min((tips[str(e)] for e in rows["event_id"].unique() if str(e) in tips), default=None)
-        games.append({"game": game, "short": _short(game), "tip": tip, "started": _started(tip),
+        codes = _matchup_codes(game)
+        matchup = live.get(codes)
+        close_at = min((tips[str(e)] for e in rows["event_id"].unique() if str(e) in tips), default=None)
+        games.append({"game": game, "short": _short(game), "tip": matchup.tip if matchup else close_at,
+                      "close_at": close_at, "started": _nba_started(matchup) or _started(close_at),
                       "away": codes[0], "home": codes[1],
                       "away_logo": nba_live.logo_url(codes[0]),
                       "home_logo": nba_live.logo_url(codes[1]),
                       "players": int(rows["player_id"].nunique()),
                       "moneyline": next((lines[str(e)] for e in rows["event_id"].unique()
                                          if str(e) in lines), None)})
+    if book == "kalshi":
+        _fill_kalshi_moneylines(games)
     return sorted(games, key=lambda g: (g["tip"] or "~", g["game"]))
 
 
-def board(date: str | None = None, book: str | None = None, model: str | None = None) -> dict:
+def _fill_kalshi_moneylines(games: list[dict]) -> None:
+    """Fill upcoming games before their first archived Kalshi snapshot, from Kalshi's own
+    game-winner markets: free, so a board rebuilt every minute spends no PropLine request."""
+    missing = [game for game in games if game["tip"] and not game["started"]
+               and (game["moneyline"] or {}).get("book") != "kalshi"]
+    if not missing:
+        return
+    from . import live_markets
+    at, payload = live_markets._kalshi_winners()
+    if not payload:
+        return
+    for game in missing:
+        day = dt.date.fromisoformat(tip_date({"commence_time": game.get("close_at") or game["tip"]}))
+        asks = kalshi.game_winner_asks(payload, day, game["away"], game["home"])
+        if asks is None:
+            continue
+        try:
+            away, home = (kalshi.dollars_to_american(ask) for ask in asks)
+        except ValueError:                      # a price at $0 or $1 has no odds
+            continue
+        if nba_moneylines.valid_odds(away) and nba_moneylines.valid_odds(home):
+            game["moneyline"] = nba_moneylines.quote("kalshi", away, home, at.isoformat())
+
+
+def board(date: str | None = None, book: str | None = None, model: str | None = None, *,
+          include_extras: bool = True) -> dict:
     """Everything the Parlay screen opens with: built once a minute at most, and served from the
     last build (refreshed behind the scenes) once one exists."""
     date, book, model, _ = _choose(date, book, model)
-    return cached(("board", date, book, model), lambda: _board(date, book, model), stale_ok=True)
+    return cached(("board", date, book, model, include_extras),
+                  lambda: _board(date, book, model, include_extras=include_extras), stale_ok=True)
 
 
-def _board(date: str, book: str, model: str) -> dict:
-    table, chosen = candidates(date, book, model)
-    found = chosen["found"]
-    averages = _averages()
-    teams = _teams()
-    recent = recent_games(chosen["date"])
-    legs = [_leg(i, row, averages, teams, chosen["date"], recent) for i, row in table.iterrows()]
-    games = _games(table, chosen["book"])
-    gaps = gaps_for(chosen["date"], chosen["book"], table)
+def board_slate(date: str | None = None, book: str | None = None, model: str | None = None) -> dict:
+    """The opening cards and controls, before the board's price and evidence checks."""
+    table, chosen = candidate_rows(date, book, model)
+    return _slate(chosen, _games(table, chosen["book"], chosen["date"]))
+
+
+def _slate(chosen: dict, games: list[dict]) -> dict:
+    date, book, found = chosen["date"], chosen["book"], chosen["found"]
     return {
-        "date": chosen["date"], "day_label": nba_view.day_label(chosen["date"], today()),
-        "days": days(),
-        "book": chosen["book"],
-        "books": [{"id": b, "name": BOOK_NAMES.get(b, b)} for b in nba_parlay.books_on(found)],
-        "model": chosen["model"],
-        "models": _model_options(nba_parlay.model_versions(found, chosen["book"]), chosen["book"]),
-        "summary": {"games": len(games),
-                    "props": int(table[["player_id", "stat_key"]].drop_duplicates().shape[0]),
-                    "gaps": len(gaps)},
-        "games": games, "legs": legs, "gaps": gaps,
-        "steady": steady_for(chosen["date"], table),
-        "styles": list(nba_parlay.STYLES), "default_style": nba_parlay.DEFAULT_STYLE,
-        "x_plus_record": x_plus_record(chosen["model"], table),
-        "signal_record": signal_record(chosen["model"], chosen["book"]),
+        "date": date, "day_label": nba_view.day_label(date, today()), "days": days(),
+        "book": book, "books": [{"id": b, "name": BOOK_NAMES.get(b, b)} for b in nba_parlay.books_on(found)],
+        "model": chosen["model"], "models": _model_options(nba_parlay.model_versions(found, book), book),
+        "games": games, "styles": list(nba_parlay.STYLES), "default_style": nba_parlay.DEFAULT_STYLE,
     }
+
+
+def _board(date: str, book: str, model: str, *, include_extras: bool = True) -> dict:
+    table, chosen = candidates(date, book, model)
+    legs = _board_legs(table, chosen["date"])
+    games = _games(table, chosen["book"], chosen["date"])
+    _attach_lineups(chosen["date"], games, legs)
+    result = {
+        **_slate(chosen, games),
+        "summary": {"games": len(games),
+                    "props": int(table[["player_id", "stat_key"]].drop_duplicates().shape[0])},
+        "legs": legs,
+        "x_plus_record": x_plus_record(chosen["model"], table),
+    }
+    if include_extras:
+        gaps = gaps_for(date, book, table)
+        result["summary"]["gaps"] = len(gaps)
+        result.update(gaps=gaps, steady=steady_for(date, table), signal_record=signal_record(model, book))
+    return result
+
+
+def _board_legs(table: pd.DataFrame, date: str) -> list[dict]:
+    if table.empty:
+        return []
+    averages, teams, recent = _averages(), _teams(), recent_games(date)
+    history = {pid: recent[pid] for pid in table["player_id"].unique() if pid in recent}
+    minutes = {pid: _num(logs["minutes"].tail(10).mean(), 1) for pid, logs in history.items() if "minutes" in logs}
+    stars = starred_mask(table)
+    return [_leg(i, row, averages, teams, date, recent)
+            | {"minutes_last10": minutes.get(int(row["player_id"])), "starred": bool(stars.at[i])}
+            for i, row in table.iterrows()]
+
+
+def _attach_lineups(date: str, games: list[dict], legs: list[dict]) -> None:
+    today_et = today()
+    if date != today_et.isoformat():
+        return
+    upcoming = {game["game"]: game for game in games if not game["started"]}
+    if not upcoming:
+        return
+    report = injury_report()
+    if not report:
+        return
+    teams = {game[side] for game in upcoming.values() for side in ("away", "home")}
+    notes, splits = nba_lineups.context(
+        load_games(), date, nba_stats.current_season(today_et), teams, list(report.values()),
+        {stat: spec.column for stat, spec in nba_stat_model.STATS.items()},
+    )
+    for game in upcoming.values():
+        game["lineup_notes"] = [note | {"team": game[side]}
+                                for side in ("away", "home") for note in notes.get(game[side], [])]
+    for leg in legs:
+        game = upcoming.get(leg["game"])
+        if game and leg["team"] in (game["away"], game["home"]):
+            split = splits.get((leg["team"], leg["player_id"], leg["stat"]))
+            if split:
+                leg["lineup_context"] = split
 
 
 def signal_record_for(book: str) -> dict:
@@ -673,41 +817,36 @@ def _steady_items(date: str, table: pd.DataFrame) -> list[dict]:
 
 def ideas(date: str | None, book: str | None, model: str | None, style: str,
           game: str | None = None) -> list[dict]:
-    """Suggested slips for a style; for one game when `game` is given (same-game slips).
-    Served like the board: once built, the last build comes back at once while a fresh one is
-    worked out behind the scenes, so a phone never waits on the minute-old prices rebuilding."""
+    """Read-only suggestions. Generating or fetching alternatives never counts as showing them."""
+    return [_public_idea(idea) for idea in _ideas(date, book, model, style, game)]
+
+
+def _ideas(date: str | None, book: str | None, model: str | None, style: str,
+           game: str | None) -> list[dict]:
+    table, chosen = candidates(date, book, model)
+    return _find_ideas(table, chosen, style, game)[0]
+
+
+def _public_idea(idea: dict) -> dict:
+    return {key: value for key, value in idea.items() if not key.startswith("_")}
+
+
+def _find_ideas(table: pd.DataFrame, chosen: dict, style: str, game: str | None,
+                *, trials: bool = False) -> tuple[list[dict], list[tuple[list[int], float, float]]]:
     if style not in nba_parlay.STYLES:
         raise NotFound(f"unknown style {style}")
-    # the board data says which day, book and model these are (cached, so this is quick)
-    table, chosen = candidates(date, book, model)
-    date, book, model = chosen["date"], chosen["book"], chosen["model"]
-    suggestions = cached(("ideas_view", date, book, model, style, game),
-                         lambda: _ideas(date, book, model, style, game), stale_ok=True)
-    if not suggestions:
-        return suggestions
-    live_ids = table.index.intersection({leg for idea in suggestions for leg in idea["legs"]})
-    current = table.loc[live_ids]
-    tips = current["tip"].dropna() if "tip" in current.columns else {}
-    blocked = {leg for leg, tip in tips.items() if _started(tip)}
-    unavailable = {leg for leg, quality in current["quality"].items()
-                   if not quality["eligible"] or quality.get("injury")} if "quality" in current.columns else set()
-    return [idea for idea in suggestions if all(
-        leg in live_ids and leg not in blocked and (idea["basis"] != "likeliest" or leg not in unavailable)
-        for leg in idea["legs"])]
-
-
-def _ideas(date: str, book: str, model: str, style: str, game: str | None) -> list[dict]:
-    table, chosen = candidates(date, book, model)
     if game and not (table["Game"] == game).any():
         raise NotFound(f"no game {game[:80]!r} on this board")
-    pool = slip_pool(table, game, style, _tips() if "event_id" in table.columns else {})
+    tips = _tips() if "event_id" in table else {}
+    open_rows = table.loc[~_closed_rows(table, chosen["date"], tips)]
+    pool = slip_pool(open_rows, game, style, tips)
     if pool.empty:
-        return []
+        return [], []
 
     def search(legs: pd.DataFrame) -> pd.DataFrame:
         if style == nba_parlay.STEADY_STACK:   # many legs across games; not built for one game
             order = [] if game else [i for i in steady_stack_order(chosen["date"], legs) if i in legs.index]
-            return nba_parlay.steady_stack_slips(legs.loc[order])
+            return nba_parlay.steady_stack_slips(legs.loc[order], sizes=suggested_record.STEADY_STACK_TRACKED)
         if style == nba_parlay.LONG_SHOT:      # many legs across games; not built for one game
             return nba_parlay.long_shot_slip(legs.iloc[:0] if game else legs,
                                              bench=nba_parlay.bench_players(_averages()))
@@ -732,43 +871,96 @@ def _ideas(date: str, book: str, model: str, style: str, game: str | None) -> li
     # slips built from the starred legs first (model and price agreeing; X+ model picks), and
     # from every leg only when the stars can't make one
     many_legs = style in (nba_parlay.LONG_SHOT, nba_parlay.STEADY_STACK)
-    starred = pool[starred_mask(pool)] if not many_legs else pool.iloc[:0]
-    slips = find(starred) if len(starred) >= 2 else pd.DataFrame()
-    from_stars = not slips.empty
-    if slips.empty:
-        slips = find(pool)
-    likely = slips.empty and not many_legs and not pool.empty
+    slips, from_stars = _value_slips(pool, many_legs, find)
+    likely = slips.empty and not many_legs
     if likely:
         eligible = pool["quality"].map(lambda q: q["eligible"] and not q.get("injury")).astype(bool)
         slips = find(pool.loc[eligible], likely=True)
     result = []
-    now = dt.datetime.now(dt.timezone.utc)
     preview = preview_events(chosen["book"])
+    preview_legs = (set(pool.index[pool["event_id"].astype(str).isin(preview)])
+                    if preview and "event_id" in pool.columns else set())
+    trial_slips = slips if trials and not likely else slips.iloc[:0]
+    if trials and not likely and any(preview_legs.intersection(ids) for ids in slips.get("bets", [])):
+        priced = pool.drop(index=list(preview_legs))
+        trial_slips = _value_slips(priced, many_legs, find)[0] if not priced.empty else slips.iloc[:0]
+    trial_rows = [([int(i) for i in row["bets"]], float(row["Chance %"]) / 100, float(row["Pays"]) + 1)
+                  for _, row in trial_slips.iterrows()]
     for _, row in slips.iterrows():
         ids = [int(i) for i in row["bets"]]
         probability, payout = float(row["Chance %"]) / 100, float(row["Pays"]) + 1
-        from_preview = bool(preview) and "event_id" in table.columns and bool(
-            preview & set(table.loc[ids, "event_id"].astype(str)))
-        # the likeliest slips have no edge and follow no trial's rules: never recorded
-        tracked = None if from_preview or likely else suggestion_service.archive_idea(
-            chosen, style, game, table, ids, probability, payout, now)
+        from_preview = bool(preview_legs.intersection(ids))
+        offer_key = None
+        if not from_preview and not likely:
+            quotes = [[i, float(table.at[i, "Odds"]), float(table.at[i, "prob"])] for i in ids]
+            identity = [chosen["date"], chosen["book"], chosen["model"], style, game, quotes, probability, payout]
+            offer_key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
         result.append({"legs": ids, "chance_pct": _num(probability * 100, 1), "pays": _num(payout, 2),
-                       "ev_pct": _num(row["EV %"], 1), "tracked_id": tracked,
+                       "ev_pct": _num(row["EV %"], 1), "tracked_id": None, "offer_key": offer_key,
                        "break_even_pct": _num(100 / payout, 1), "from_stars": from_stars,
                        "basis": "likeliest" if likely else "value",
+                       "no_modeled_edge": likely or float(row["EV %"]) <= 0,
+                       "_probability": probability, "_payout": payout,
                        "price_basis": "Simulated payout from recorded leg prices"})
-    # a shown slip that leans on the noon preview can't go to a trial; the trial follows what
-    # the board would offer from fully priced games alone, as it did before the preview existed
-    skipped = preview and not likely and "event_id" in pool.columns and any(
-        preview & set(table.loc[r["legs"], "event_id"].astype(str)) for r in result)
-    if skipped:
-        priced = pool[~pool["event_id"].astype(str).isin(preview)]
-        if not priced.empty:
-            for _, row in find(priced).iterrows():
-                ids = [int(i) for i in row["bets"]]
-                suggestion_service.archive_idea(chosen, style, game, table, ids, float(row["Chance %"]) / 100,
-                                                float(row["Pays"]) + 1, now)
-    return result
+    return result, trial_rows
+
+
+def opening_ideas(date: str | None, book: str | None, model: str | None, style: str,
+                  game: str | None) -> dict:
+    """Return suggestions and evidence for just their legs, independent of board serialization."""
+    table, chosen = candidates(date, book, model)
+    ideas, _ = _find_ideas(table, chosen, style, game)
+    ids = list(dict.fromkeys(leg for idea in ideas for leg in idea["legs"]))
+    legs = _board_legs(table.loc[ids], chosen["date"]) if ids else []
+    history = recent_games(chosen["date"]) if legs else {}
+    for leg in legs:
+        logs = history.get(leg["player_id"])
+        column = nba_stat_model.STATS[leg["stat"]].column
+        if logs is not None and column in logs:
+            values = pd.to_numeric(logs[column], errors="coerce").dropna()
+            leg["trend"] = [float(value) for value in values[np.isfinite(values)].tail(10)]
+    matchups = []
+    for matchup in dict.fromkeys(leg["game"] for leg in legs):
+        away, home = _matchup_codes(matchup)
+        matchups.append({"game": matchup, "away": away, "home": home, "started": False})
+    _attach_lineups(chosen["date"], matchups, legs)
+    return {"market": {key: chosen[key] for key in ("date", "book", "model")},
+            "ideas": [_public_idea(idea) for idea in ideas], "legs": legs}
+
+
+def capture_ideas(date: str, book: str, model: str, style: str) -> None:
+    table, chosen = candidates(date, book, model)
+    _, trials = _find_ideas(table, chosen, style, None, trials=True)
+    for ids, probability, payout in trials:
+        tracked = suggestion_service.archive_idea(chosen, style, None, table, ids, probability, payout, now(),
+                                                 trial_only=True)
+        if tracked and style != nba_parlay.STEADY_STACK:
+            break
+
+
+def record_offer(date: str, book: str, model: str, style: str, game: str | None, offer_key: str) -> str | None:
+    table, chosen = candidates(date, book, model)
+    ideas, _ = _find_ideas(table, chosen, style, game)
+    offer = next((idea for idea in ideas if idea["offer_key"] == offer_key), None)
+    if offer is None:
+        raise NotFound("This suggestion is no longer available.")
+    if not game and preview_events(chosen["book"]):
+        capture_ideas(chosen["date"], chosen["book"], chosen["model"], style)
+    if _closed_rows(table.loc[offer["legs"]], chosen["date"], _tips()).any():
+        raise NotFound("This suggestion is no longer available.")
+    return suggestion_service.archive_idea(chosen, style, game, table, offer["legs"],
+                                           offer["_probability"], offer["_payout"], now())
+
+
+def _value_slips(pool: pd.DataFrame, many_legs: bool,
+                 search: Callable[[pd.DataFrame], pd.DataFrame]) -> tuple[pd.DataFrame, bool]:
+    if not many_legs:
+        starred = pool[starred_mask(pool)]
+        if len(starred) >= 2:
+            slips = search(starred)
+            if not slips.empty:
+                return slips, True
+    return search(pool), False
 
 
 def slip_pool(table: pd.DataFrame, game: str | None, style: str, tips: dict[str, str]) -> pd.DataFrame:
@@ -812,13 +1004,15 @@ def _worth_it(ev_pct) -> bool:
 def price_slip(date: str | None, book: str | None, model: str | None, leg_ids: list[int],
                stake: float) -> dict:
     """The slip's chance, payout and what it is worth, the same maths as the Parlay screen."""
-    table, _ = candidates(date, book, model)
+    table, market = candidates(date, book, model)
     missing = [i for i in leg_ids if i not in table.index]
     if missing:
         raise NotFound("These selections are no longer on the board. Refresh the board and select them again.")
     if not leg_ids:
         return {"legs": 0}
     chosen = table.loc[leg_ids]
+    if _closed_rows(chosen, market["date"], _tips()).any():
+        raise ValueError("A game on this slip has started. Its pregame estimate is historical.")
     summary = correlated.summarise(nba_parlay.to_legs(chosen, _teams()))
     outcomes = nba_parlay.stake_outcomes(stake, summary["decimal_odds"], summary["ev_per_unit"])
     p = summary["joint_probability"]
@@ -836,6 +1030,8 @@ def price_slip(date: str | None, book: str | None, model: str | None, leg_ids: l
 
 REFRESH_EVERY = dt.timedelta(minutes=5)   # at most 288 PropLine requests a day, of 1,000
 _last_refresh: dict[str, dt.datetime] = {}
+_refreshing: set[str] = set()
+_price_refresh_lock = Lock()
 
 
 class TooSoon(Exception):
@@ -847,20 +1043,32 @@ def refresh_prices(date: str | None = None, book: str | None = None) -> dict:
     them: Kalshi's from Kalshi (free), any other book's from PropLine (one request)."""
     now = dt.datetime.now(dt.timezone.utc)
     source = "kalshi" if book == "kalshi" else "propline"
-    last = _last_refresh.get(source)
-    if last is not None and now - last < REFRESH_EVERY:
-        wait = int((REFRESH_EVERY - (now - last)).total_seconds() // 60) + 1
-        raise TooSoon(f"Prices were refreshed under {REFRESH_EVERY.seconds // 60} minutes ago; "
-                      f"try again in {wait} minute{'s' if wait != 1 else ''}.")
-    day = date or today().isoformat()
-    events = price_refresh.pregame_events(board_ledger(), day, now)
-    if not events:
-        raise NotFound(f"no games still to start on {day}")
-    result = (price_refresh.refresh_kalshi(events, now) if source == "kalshi"
-              else price_refresh.refresh(events, now))
-    _last_refresh[source] = now
-    clear_cache()
-    return result
+    with _price_refresh_lock:
+        if source in _refreshing:
+            raise TooSoon("A price refresh is already running. Try again shortly.")
+        last = _last_refresh.get(source)
+        if last is not None and now - last < REFRESH_EVERY:
+            wait = math.ceil((REFRESH_EVERY - (now - last)).total_seconds() / 60)
+            raise TooSoon(f"Prices were refreshed under {REFRESH_EVERY.seconds // 60} minutes ago; "
+                          f"try again in {wait} minute{'s' if wait != 1 else ''}.")
+        _refreshing.add(source)
+    try:
+        day = date or today().isoformat()
+        games = nba_slate(day)
+        events = [event for event in price_refresh.pregame_events(board_ledger(), day, now)
+                  if not _nba_started(games.get(_matchup_codes(
+                      f"{event.get('away', '')} @ {event.get('home', '')}")))]
+        if not events:
+            raise NotFound(f"no games still to start on {day}")
+        result = (price_refresh.refresh_kalshi(events, now) if source == "kalshi"
+                  else price_refresh.refresh(events, now))
+        with _price_refresh_lock:
+            _last_refresh[source] = dt.datetime.now(dt.timezone.utc)
+        clear_cache()
+        return result
+    finally:
+        with _price_refresh_lock:
+            _refreshing.remove(source)
 
 
 def health() -> dict:

@@ -1,39 +1,68 @@
 @import "tailwindcss";
 
-/* Ball Knowledge's near-black surfaces, as Tailwind colors (bg-raised, text-muted…) */
+/* Native form controls and app surfaces follow the selected color scheme. */
+:root { color-scheme: light dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
 @theme {
-  --color-ink: #070A10;
-  --color-raised: #0E141E;
-  --color-raised-2: #161F2C;
-  --color-line: #263244;
-  --color-line-strong: #5E7897;
-  --color-text: #EDF3FC;
-  --color-muted: #A0AFC3;
-  --color-accent: #75BCFF;
-  --color-button: #E8F3FF;
-  --color-button-text: #10243B;
-  --color-good: #36D6A0;
-  --color-warn: #f5b83d;
-  --color-bad: #FF6479;
+  --color-ink: light-dark(#f2f5fa, #070a10);
+  --color-raised: light-dark(#fff, #0e141e);
+  --color-raised-2: light-dark(#ebf0f7, #161f2c);
+  --color-line: light-dark(#c7d1df, #34435a);
+  --color-line-strong: light-dark(#647891, #7490ad);
+  --color-text: light-dark(#172338, #edf3fc);
+  --color-muted: light-dark(#47566c, #a0afc3);
+  --color-accent: light-dark(#145598, #75bcff);
+  --color-button: light-dark(#173456, #e8f3ff);
+  --color-button-text: light-dark(#fff, #10243b);
+  --color-good: light-dark(#09684c, #36d6a0);
+  --color-warn: light-dark(#815006, #f5b83d);
+  --color-bad: light-dark(#a82842, #ff6479);
+  --color-market-away: light-dark(#17558c, #78c9ff);
+  --color-market-home: light-dark(#964719, #f0ad76);
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 html, body { background: var(--color-ink); color: var(--color-text); }
 body {
-  min-width: 320px;
   min-height: 100vh;
-  background: radial-gradient(ellipse 85% 420px at 30% -110px, #14253D66, transparent), var(--color-ink);
+  background: radial-gradient(ellipse 85% 420px at 30% -110px, light-dark(#d8e5f5, #14253d66), transparent), var(--color-ink);
   -webkit-font-smoothing: antialiased;
 }
 .bg-raised { box-shadow: inset 0 1px 0 #FFFFFF04, 0 8px 28px #02061018; }
 .brand-mark { object-fit: contain; }
+.brand-mark-dark, :root[data-theme="dark"] .brand-mark-light { display: none; }
+:root[data-theme="dark"] .brand-mark-dark { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .brand-mark-light { display: none; }
+  :root:not([data-theme="light"]) .brand-mark-dark { display: block; }
+}
 .suggestion-shell {
-  background: radial-gradient(ellipse 90% 150px at 0 0, #182d48 0%, transparent 100%), var(--color-raised);
+  --color-raised: light-dark(#fbfcff, #111925);
+  --color-raised-2: light-dark(#eaf0f8, #1b293a);
+  --color-line: light-dark(#c7d4e3, #36495f);
+  --color-line-strong: light-dark(#647891, #7893b2);
+  --color-accent: light-dark(#145598, #84c7ff);
+  background: radial-gradient(ellipse 95% 170px at 0 0, light-dark(#e0ecfa, #233e5f), transparent), var(--color-raised);
   box-shadow: inset 0 1px 0 #ffffff09, 0 16px 36px #02061038;
+}
+.suggestion-heading {
+  font-family: Impact, "Arial Narrow", "Roboto Condensed", var(--font-sans);
+  font-stretch: condensed;
+  text-transform: uppercase;
+}
+.suggestion-trend-miss {
+  background: repeating-linear-gradient(135deg, var(--color-bad) 0 2px, transparent 2px 4px);
+  border: 1px solid var(--color-bad);
+}
+.live-market {
+  background: radial-gradient(ellipse at 20% 0%, light-dark(#e0ebf8, #1a304b) 0%, transparent 72%), var(--color-raised);
+  box-shadow: inset 0 1px 0 #ffffff0d, 0 12px 32px #02061038;
 }
 
 button, a, input, summary, select { -webkit-tap-highlight-color: transparent; }
-:where(button, a, input, summary, select):focus-visible { outline: 2px solid var(--color-accent); outline-offset: 4px; }
+:where(button, a, input, summary, select, [tabindex]):focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
 button:disabled { opacity: .55; cursor: wait; }
 
 @keyframes pulse-dot { 0%, 100% { opacity: 1; transform: scale(1) } 50% { opacity: .35; transform: scale(.7) } }
@@ -44,7 +73,7 @@ button:disabled { opacity: .55; cursor: wait; }
 
 @media (prefers-reduced-motion: reduce) {
   .live-dot, .rise, .miss-reveal { animation: none; }
-  * { transition: none !important; }
+  * { transition: none !important; scroll-behavior: auto !important; }
 }
 
 /* sideways strips (the line picker) scroll without showing a bar */
