@@ -25,12 +25,12 @@ at a flat 1 unit):
 <!-- record:start -->
 | Model | Graded picks | Record | Units | Beat the closing price |
 |---|---:|---:|---:|---:|
-| Smartest (`context-v1`) | 516 | 267-249 | -11.38 | 49% of 387 |
+| Smartest (`context-v1`) | 517 | 268-249 | -10.38 | 49% of 388 |
 | Sharpest (`context-v2`) | 368 | 185-183 | -18.08 | 49% of 270 |
-| Simple (`ewma-v1`) | 660 | 342-318 | -15.64 | 45% of 510 |
-| Smarter (`minutes-v1`) | 452 | 238-214 | -1.99 | 47% of 337 |
+| Simple (`ewma-v1`) | 666 | 346-320 | -13.92 | 45% of 515 |
+| Smarter (`minutes-v1`) | 453 | 239-214 | -0.99 | 47% of 338 |
 
-38 game days graded (2026-11-04 to 2026-12-14), as of 2026-12-15.
+39 game days graded (2026-11-04 to 2026-12-15), as of 2026-12-16.
 <!-- record:end -->
 
 That is still
@@ -256,10 +256,13 @@ Once public display rights for the feeds and images on the site are confirmed,
 build `web/dist` and set `EDGEFINDER_PUBLIC_PREVIEW=1` on a separate hosted
 instance. The visitor API keeps the live views, paper slip estimates, and
 record available. Manual odds refreshes, visitor paper-offer writes, and the
-interactive API docs are disabled. Scheduled collectors still run separately.
+interactive API docs are disabled. The preview caps concurrent API requests,
+gives each client address a burst of 24 requests that refills at 2 per second,
+and rejects slow request bodies. Scheduled collectors still run separately.
 
-Serve the instance behind an HTTPS gateway with per-client rate limits for
-`/api/` and a concurrency limit at the origin. Keep the origin private, store
+Serve the instance behind an HTTPS proxy that sets the client address. Keep
+the origin private and trust forwarded headers only from that proxy. The
+scheduled Windows server trusts the local Tailscale proxy at `127.0.0.1`. Store
 provider keys in the host's secret store, and give the web process read-only
 access to the scheduler's data. Verify the health endpoint advertises
 `public_preview: true` and smoke-test from outside the hosting network before
@@ -271,6 +274,8 @@ Run a single web worker for live quote sampling. The local app saves recent
 moneyline history in `data/nba_live_moneylines.json`. For a hosted preview,
 set `EDGEFINDER_LIVE_HISTORY_PATH` to a file on a separate writable volume
 to keep the sampled history across restarts with the scheduler data read-only.
+Without a separate file, the preview reads the operator’s saved history on
+startup and keeps its own samples in memory.
 
 ## Does it beat the market? A full-season test
 
