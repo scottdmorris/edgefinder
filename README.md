@@ -25,12 +25,12 @@ at a flat 1 unit):
 <!-- record:start -->
 | Model | Graded picks | Record | Units | Beat the closing price |
 |---|---:|---:|---:|---:|
-| Smartest (`context-v1`) | 638 | 325-313 | -23.49 | 48% of 460 |
-| Sharpest (`context-v2`) | 461 | 228-233 | -29.64 | 49% of 324 |
-| Simple (`ewma-v1`) | 790 | 405-385 | -25.59 | 45% of 596 |
-| Smarter (`minutes-v1`) | 540 | 274-266 | -21.91 | 46% of 394 |
+| Smartest (`context-v1`) | 656 | 334-322 | -24.61 | 49% of 473 |
+| Sharpest (`context-v2`) | 476 | 235-241 | -31.48 | 49% of 334 |
+| Simple (`ewma-v1`) | 819 | 419-400 | -28.16 | 44% of 614 |
+| Smarter (`minutes-v1`) | 561 | 282-279 | -27.40 | 47% of 409 |
 
-45 game days graded (2026-11-04 to 2026-12-20), as of 2026-12-21.
+46 game days graded (2026-11-04 to 2026-12-21), as of 2026-12-22.
 <!-- record:end -->
 
 That is still
